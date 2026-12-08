@@ -1,6 +1,6 @@
 # Architecture
 
-Status: **proposed** (day 1). Nothing past the scaffold gets built until this is agreed.
+Status: **agreed** (8 Dec 2026). Changes to the decisions below get a new numbered entry, not a silent edit.
 
 ## What it is for
 
@@ -76,7 +76,7 @@ The inputs are untrusted: a video file can be malformed on purpose, and the tran
 | **Elevation of privilege** | A file name or transcript text injected into an ffmpeg filter graph (`;`, `[`, `movie=`) | ffmpeg gets an argument list, never a shell; the filter graph contains only numbers the code computed; output paths must resolve inside the chosen output folder |
 | **Supply chain** | A vulnerable ffmpeg build parsing hostile media | ffmpeg comes from a pinned pip wheel that pip-audit and Dependabot watch; versions recorded in each render log |
 
-## Decisions (for her approval)
+## Decisions
 
 1. **ffmpeg from pip, not a system install.** PyAV (BSD-3, bundles FFmpeg libraries) decodes; `imageio-ffmpeg` (BSD-2, ships a static `ffmpeg` binary) renders. Nothing to install outside the project, and the versions are pinned and audited with everything else. The bundled `ffmpeg` binary is a GPL build; it's run as a separate program and not redistributed, which the README will state.
 2. **Speech model: faster-whisper 1.2.1 (MIT), `small` model, int8 on CPU** by default, `base` as a lighter option. Models are downloaded once into `models/` (gitignored) and checked by hash. `small` fits in about 1 GB of RAM; its speed on this laptop is measured on day 3, not promised here.
