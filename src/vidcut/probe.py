@@ -27,6 +27,9 @@ class Caps:
     max_height: int = 2160
 
 
+DEFAULT_CAPS = Caps()
+
+
 @dataclass(frozen=True)
 class AudioInfo:
     codec: str
@@ -71,7 +74,7 @@ def _duration(container: av.container.InputContainer) -> float | None:
     return max(ends) if ends else None
 
 
-def probe(path: str | Path, caps: Caps = Caps()) -> MediaInfo:
+def probe(path: str | Path, caps: Caps = DEFAULT_CAPS) -> MediaInfo:
     path = Path(path)
     if not path.is_file():
         raise MediaError(f"{path}: no such file")
