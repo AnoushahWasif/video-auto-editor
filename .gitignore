@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+
+# Tooling
+.pytest_cache/
+.ruff_cache/
+
+# Media and everything made from it: people's videos and voices never go in git.
+# Tests use small synthetic clips generated at test time.
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.wav
+*.mp3
+*.m4a
+work/
+out/
+
+# Downloaded speech models
+models/
+
+# Local env
+.env
+.DS_Store
+.vscode/
+.idea/
