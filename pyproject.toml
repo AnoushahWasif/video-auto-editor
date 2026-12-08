@@ -5,7 +5,10 @@ description = "Local-first video editing: transcript, cut silences and filler wo
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "av>=16",
+    "numpy>=2",
+]
 
 [project.scripts]
 vidcut = "vidcut.cli:main"
