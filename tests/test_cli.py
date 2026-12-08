@@ -1,4 +1,7 @@
+import json
+
 import pytest
+from clips import signal, write_clip
 
 from vidcut import cli
 
@@ -13,3 +16,39 @@ def test_version(capsys):
 def test_no_arguments_prints_help(capsys):
     assert cli.main([]) == 0
     assert "usage: vidcut" in capsys.readouterr().out
+
+
+def test_probe_prints_a_summary(tmp_path, capsys):
+    clip = write_clip(tmp_path / "talk.mp4", signal([("tone", 1.0)]), video=(64, 48, 10))
+    assert cli.main(["probe", str(clip)]) == 0
+    out = capsys.readouterr().out
+    assert "duration  1.0" in out
+    assert "aac, 16000 Hz, 1 channel(s)" in out
+    assert "h264, 64x48, 10 fps" in out
+
+
+def test_probe_audio_only(tmp_path, capsys):
+    clip = write_clip(tmp_path / "talk.wav", signal([("tone", 1.0)]))
+    assert cli.main(["probe", str(clip)]) == 0
+    assert "video     none" in capsys.readouterr().out
+
+
+def test_probe_json(tmp_path, capsys):
+    clip = write_clip(tmp_path / "talk.wav", signal([("tone", 1.0)]))
+    assert cli.main(["probe", "--json", str(clip)]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["duration"] == 1.0
+    assert data["audio"]["rate"] == 16000
+    assert data["video"] is None
+
+
+@pytest.mark.parametrize("content", [None, "not media"])
+def test_probe_refusal_is_one_line_and_exit_2(tmp_path, capsys, content):
+    path = tmp_path / "bad.mp4"
+    if content is not None:
+        path.write_text(content)
+    assert cli.main(["probe", str(path)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("vidcut: ")
+    assert captured.err.count("\n") == 1
