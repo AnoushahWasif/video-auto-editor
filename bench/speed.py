@@ -166,7 +166,7 @@ def main() -> None:
     }
     out_path = ROOT / "reports" / "speed.json"
     out_path.parent.mkdir(exist_ok=True)
-    out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"wrote {out_path.relative_to(ROOT)}")
 
 
