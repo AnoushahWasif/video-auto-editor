@@ -1,0 +1,17 @@
+[extend]
+useDefault = true
+
+# models.py pins public model files by SHA-256. "tokenizer.json": "<hex>" trips generic-api-key
+# because the name contains "token". Scoped to that one rule, and both conditions must hold, so
+# a key anywhere else, or any other line shape in that file, is still reported. (A global
+# [allowlist] ignores "AND" in gitleaks 8.24 and would hide the whole file.) The optional "+"
+# is there because gitleaks reads commits as diffs.
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "SHA-256 pins of public model files"
+condition = "AND"
+paths = ['''(^|/)src/vidcut/models\.py$''']
+regexTarget = "line"
+regexes = ['''^\+?\s*"[a-z_]+\.(json|txt|bin)": "[0-9a-f]{64}",$''']
