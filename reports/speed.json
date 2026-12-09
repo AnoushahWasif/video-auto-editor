@@ -1,0 +1,40 @@
+{
+  "machine": {
+    "cpu": "Intel64 Family 6 Model 154 Stepping 4, GenuineIntel",
+    "logical_cores": 12,
+    "ram_gb": 15.7,
+    "ram_free_gb_at_start": 2.8,
+    "os": "Windows-11"
+  },
+  "speech": "Windows voice (Microsoft Zira), fixed script, pauses 0.3 to 2.5 s",
+  "settings": "faster-whisper int8 on CPU, word timestamps, VAD on, filler prompt",
+  "results": [
+    {
+      "model": "tiny",
+      "audio_seconds": 282.6,
+      "seconds": 29.8,
+      "real_time_factor": 0.105,
+      "peak_memory_mb": 409,
+      "word_error_rate": 0.011,
+      "words": 638
+    },
+    {
+      "model": "base",
+      "audio_seconds": 282.6,
+      "seconds": 41.3,
+      "real_time_factor": 0.146,
+      "peak_memory_mb": 453,
+      "word_error_rate": 0.013,
+      "words": 639
+    },
+    {
+      "model": "small",
+      "audio_seconds": 282.6,
+      "seconds": 110.2,
+      "real_time_factor": 0.39,
+      "peak_memory_mb": 694,
+      "word_error_rate": 0.006,
+      "words": 638
+    }
+  ]
+}

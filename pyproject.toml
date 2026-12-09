@@ -16,6 +16,7 @@ vidcut = "vidcut.cli:main"
 
 [dependency-groups]
 dev = [
+    "psutil>=6",
     "pytest>=8.3",
     "ruff>=0.7",
 ]
