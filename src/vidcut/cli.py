@@ -3,12 +3,15 @@
 import argparse
 import json
 import sys
+import time
 from dataclasses import asdict
 from pathlib import Path
 
-from vidcut import __version__, isolate
+from vidcut import __version__, isolate, models, work
 from vidcut.audio import PROBE_TIMEOUT
+from vidcut.models import ModelError
 from vidcut.probe import MediaError, MediaInfo, probe
+from vidcut.transcribe import TranscriptError
 
 
 def _describe(info: MediaInfo) -> str:
@@ -38,6 +41,29 @@ def cmd_probe(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_models_get(args: argparse.Namespace) -> int:
+    folder = models.ensure(args.name)
+    print(f"{args.name}: ready in {folder}")
+    return 0
+
+
+def _clock(seconds: float) -> str:
+    m, s = divmod(seconds, 60)
+    return f"{int(m):02d}:{s:05.2f}"
+
+
+def cmd_transcribe(args: argparse.Namespace) -> int:
+    started = time.monotonic()
+    t, cached = work.get_transcript(Path(args.file), args.model)
+    took = time.monotonic() - started
+    for s in t.segments:
+        print(f"[{_clock(s.start)} - {_clock(s.end)}] {s.text.strip()}")
+    where = work.transcript_path(Path(args.file), args.model)
+    how = "from cache" if cached else f"in {took:.1f} s for {t.duration:.1f} s of audio"
+    print(f"\n{len(t.words)} words, model {t.model}, {how}\nsaved {where}", file=sys.stderr)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="vidcut", description=__doc__)
     parser.add_argument("--version", action="version", version=f"vidcut {__version__}")
@@ -48,12 +74,23 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true", help="print JSON instead of text")
     p.set_defaults(run=cmd_probe)
 
+    m = commands.add_parser("models", help="download and check speech models")
+    m_commands = m.add_subparsers(dest="models_command", required=True)
+    g = m_commands.add_parser("get", help="download a model at its pinned revision and verify it")
+    g.add_argument("name", choices=list(models.MODELS))
+    g.set_defaults(run=cmd_models_get)
+
+    t = commands.add_parser("transcribe", help="transcript with word timestamps (cached)")
+    t.add_argument("file")
+    t.add_argument("--model", default="small", choices=list(models.MODELS))
+    t.set_defaults(run=cmd_transcribe)
+
     args = parser.parse_args(argv)
     if not args.command:
         parser.print_help()
         return 0
     try:
         return args.run(args)
-    except MediaError as e:
+    except (MediaError, ModelError, TranscriptError) as e:
         print(f"vidcut: {e}", file=sys.stderr)
         return 2
