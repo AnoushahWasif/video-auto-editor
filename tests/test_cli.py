@@ -4,6 +4,8 @@ import pytest
 from clips import signal, write_clip
 
 from vidcut import cli
+from vidcut.models import ModelError
+from vidcut.transcribe import Segment, Transcript, Word
 
 
 def test_version(capsys):
@@ -52,3 +54,31 @@ def test_probe_refusal_is_one_line_and_exit_2(tmp_path, capsys, content):
     assert captured.out == ""
     assert captured.err.startswith("vidcut: ")
     assert captured.err.count("\n") == 1
+
+
+def test_transcribe_prints_timed_segments(tmp_path, capsys, monkeypatch):
+    seg = Segment(61.5, 63.25, " Hello there.", (Word(61.5, 62.0, " Hello", 0.9),))
+    t = Transcript("tiny", "en", 70.0, (seg,))
+    monkeypatch.setattr(cli.work, "get_transcript", lambda path, model: (t, True))
+    monkeypatch.setattr(cli.work, "transcript_path", lambda path, model: tmp_path / "t.json")
+    assert cli.main(["transcribe", "talk.mp4", "--model", "tiny"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "[01:01.50 - 01:03.25] Hello there.\n"
+    assert "1 words, model tiny, from cache" in captured.err
+
+
+def test_transcribe_missing_model_is_one_line(tmp_path, capsys, monkeypatch):
+    def missing(path, model):
+        raise ModelError("model 'small' is missing model.bin; run `vidcut models get small`")
+
+    monkeypatch.setattr(cli.work, "get_transcript", missing)
+    assert cli.main(["transcribe", "talk.mp4"]) == 2
+    assert capsys.readouterr().err == (
+        "vidcut: model 'small' is missing model.bin; run `vidcut models get small`\n"
+    )
+
+
+def test_unknown_model_name_is_rejected_by_argparse(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["models", "get", "huge"])
+    assert exc.value.code == 2
