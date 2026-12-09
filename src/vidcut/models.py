@@ -70,7 +70,7 @@ def sha256(path: Path) -> str:
 
 def verify(name: str, root: Path = MODELS_DIR) -> Path:
     """Return the model folder if every file is present and matches its hash."""
-    model = _get(name)
+    model = get(name)
     folder = root / name
     for file, expected in model.files.items():
         path = folder / file
@@ -88,7 +88,7 @@ def ensure(name: str, root: Path = MODELS_DIR) -> Path:
     """Download any missing files at the pinned revision, then verify all of them."""
     from huggingface_hub import hf_hub_download  # network code only when a download is needed
 
-    model = _get(name)
+    model = get(name)
     folder = root / name
     for file in model.files:
         if not (folder / file).is_file():
@@ -96,7 +96,7 @@ def ensure(name: str, root: Path = MODELS_DIR) -> Path:
     return verify(name, root)
 
 
-def _get(name: str) -> Model:
+def get(name: str) -> Model:
     if name not in MODELS:
         raise ModelError(f"unknown model {name!r}; choose from {', '.join(MODELS)}")
     return MODELS[name]
