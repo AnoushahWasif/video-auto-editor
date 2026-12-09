@@ -104,7 +104,7 @@ The inputs are untrusted: a video file can be malformed on purpose, and the tran
 
 ## Limitations known before starting
 
-- CPU-only transcription is slow: a one-hour video may take as long as the video itself, or longer, with `small`.
+- CPU-only transcription is slow. Measured on day 3 (`reports/speed.json`): `small` takes 0.39 s per second of audio on this laptop, so about 23 minutes for an hour, peaking at about 700 MB of RAM.
 - Filler detection depends on a model that tends to hide fillers; recall may stay modest.
 - Talking-head content only: music videos, multi-speaker crosstalk and heavy background noise are out of scope.
 - Chapter quality is hard to measure; comparing against creators' own chapters is a rough check, not ground truth.
