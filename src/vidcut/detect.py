@@ -183,3 +183,10 @@ def filler_edges(
                 Range(r.start, r.end, "filler-review", r.reason + ", no clean edge: check by ear")
             )
     return out
+
+
+def find(samples: np.ndarray, words: list[Word], rate: int = RATE) -> list[Range]:
+    """Everything to propose for one recording, in time order."""
+    db = loudness(samples, rate)
+    ranges = outside_words(silences(samples, rate), words) + filler_edges(fillers(words), db)
+    return sorted(ranges, key=lambda r: (r.start, r.end))
