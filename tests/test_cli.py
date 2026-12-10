@@ -104,3 +104,43 @@ def test_detect_lists_ranges_and_totals(tmp_path, capsys, monkeypatch):
     assert cli.main(["detect", "--json", "talk.mp4"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert [r["kind"] for r in data] == ["silence", "filler-review", "filler"]
+
+
+@pytest.fixture
+def planned(tmp_path, monkeypatch):
+    from vidcut import cutlist as cl_mod
+
+    cl = cl_mod.build(
+        cl_mod.Source("talk.mp4", "a" * 64, 10.0),
+        [Range(2.0, 3.0, "silence", "quiet"), Range(5.0, 5.2, "filler-review", "check")],
+    )
+    calls = []
+    monkeypatch.setattr(cli.work, "plan", lambda src, model: calls.append(model) or cl)
+    return calls
+
+
+def test_plan_writes_next_to_the_video(tmp_path, capsys, planned):
+    assert cli.main(["plan", str(tmp_path / "talk.mp4")]) == 0
+    out = capsys.readouterr().out
+    assert (tmp_path / "talk.cutlist.json").is_file()
+    assert "keeps 9.0 s of 10.0 s (1.0 s cut, 1 joins); 1 filler(s) left for review" in out
+    assert planned == ["small"]
+
+
+def test_plan_never_overwrites_without_force(tmp_path, capsys, planned):
+    existing = tmp_path / "talk.cutlist.json"
+    existing.write_text("my edits")
+    assert cli.main(["plan", str(tmp_path / "talk.mp4")]) == 2
+    assert "already exists" in capsys.readouterr().err
+    assert existing.read_text() == "my edits"
+    assert planned == []  # refused before any work
+
+    assert cli.main(["plan", "--force", str(tmp_path / "talk.mp4")]) == 0
+    assert existing.read_text() != "my edits"
+
+
+def test_plan_output_option(tmp_path, planned):
+    out = tmp_path / "elsewhere.json"
+    assert cli.main(["plan", "-o", str(out), "--model", "base", str(tmp_path / "talk.mp4")]) == 0
+    assert out.is_file()
+    assert planned == ["base"]

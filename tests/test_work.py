@@ -89,3 +89,18 @@ def test_unknown_model_fails_before_any_work(tmp_path, clip, fake_model):
     with pytest.raises(ModelError, match="unknown model"):
         work.get_transcript(clip, "huge", tmp_path / "work")
     assert fake_model == []
+
+
+def test_plan_builds_a_valid_cut_list(tmp_path, fake_model):
+    from vidcut import cutlist
+
+    src = write_clip(
+        tmp_path / "talk.wav", signal([("tone", 1.0), ("silence", 1.5), ("tone", 1.0)])
+    )
+    cl = work.plan(src, "tiny", tmp_path / "work")
+    assert cl.source.name == "talk.wav"
+    assert cl.source.sha256 == work.file_hash(src)
+    assert cl.source.duration == 3.5
+    assert cl.reviewed is False
+    assert [c.kind for c in cl.cuts] == ["silence"]
+    assert cutlist.loads(cutlist.dumps(cl)) == cl
