@@ -8,6 +8,7 @@ numbers this module computes, formatted here.
 import functools
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -17,7 +18,7 @@ from pathlib import Path
 
 import imageio_ffmpeg
 
-from vidcut import __version__, cutlist, isolate
+from vidcut import __version__, cards, cutlist, isolate
 from vidcut.audio import PROBE_TIMEOUT
 from vidcut.cutlist import CutList, CutListError, matches, segments
 from vidcut.probe import FORMATS, MediaInfo, open_media, probe
@@ -197,33 +198,35 @@ def measure(path: Path) -> dict[str, float]:
     return found
 
 
-def sync(path: Path, p: Plan) -> dict:
+def sync(path: Path, p: Plan, extra: float = 0.0) -> dict:
     """Compare the rendered streams with each other and with the plan.
 
     Lengths alone don't show a cut between frames: concat holds a frame to cover it and the
     lengths still match. A steady frame rate does show it, as fewer frames than the length needs.
     That is only a warning: a phone's variable frame rate gives the same count without any fault.
+    extra is the length of anything joined in front of the edit, such as a title card.
     """
+    planned = p.duration + extra
     found = measure(path)
     audio, video = found.get("audio"), found.get("video")
     allowed = (1 / p.fps if p.fps else 0) + SYNC_SLACK
     problems, warnings = [], []
     frames = int(found["frames"]) if "frames" in found else None
     if p.fps and frames is not None:
-        needed = round(p.duration * p.fps)
+        needed = round(planned * p.fps)
         if abs(frames - needed) > 1:
             warnings.append(f"{frames} video frames where {needed} fit: some held or skipped")
     if audio is None:
         problems.append("no audio in the output")
-    elif abs(audio - p.duration) > allowed:
-        problems.append(f"audio is {audio:.3f} s, the plan is {p.duration:.3f} s")
+    elif abs(audio - planned) > allowed:
+        problems.append(f"audio is {audio:.3f} s, the plan is {planned:.3f} s")
     if p.video:
         if video is None:
             problems.append("no video in the output")
         elif audio is not None and abs(video - audio) > allowed:
             problems.append(f"video is {video:.3f} s, audio is {audio:.3f} s")
     return {
-        "planned": round(p.duration, 3),
+        "planned": round(planned, 3),
         "audio": None if audio is None else round(audio, 3),
         "video": None if video is None else round(video, 3),
         "frames": frames,
@@ -246,11 +249,14 @@ def _ffmpeg(args: list[str], deadline: float, limit: float) -> None:
         raise RenderError(f"ffmpeg failed (exit {done.returncode}): {last[:300]}")
 
 
-def render(src: Path, out: Path, p: Plan, timeout: float | None = None) -> dict:
+def render(
+    src: Path, out: Path, p: Plan, timeout: float | None = None, intro: Path | None = None
+) -> dict:
     """Write the joined segments to out and return the sync check.
 
     Chunks and the joined file go into a temporary folder next to out; out appears only once
-    ffmpeg has finished and the audio and video lengths check out.
+    ffmpeg has finished and the audio and video lengths check out. intro is a card already in
+    the edit's format (see cards.render_card), joined in front.
     """
     check_output(out, p)
     limit = timeout if timeout is not None else 120 + 4 * p.duration
@@ -259,7 +265,11 @@ def render(src: Path, out: Path, p: Plan, timeout: float | None = None) -> dict:
         dir=out.parent, prefix=f".{out.stem}-", ignore_cleanup_errors=True
     ) as tmp:
         folder = Path(tmp)
-        names = []
+        names, extra = [], 0.0
+        if intro:
+            shutil.copyfile(intro, folder / "intro.mkv")
+            names.append("intro.mkv")
+            extra = measure(intro).get("video", 0.0)
         for k, c in enumerate(chunks(p)):
             graph_file = folder / f"{k:05d}.txt"
             graph_file.write_text(filter_graph(c), encoding="utf-8")
@@ -270,7 +280,7 @@ def render(src: Path, out: Path, p: Plan, timeout: float | None = None) -> dict:
         joined = folder / f"joined{out.suffix}"
         _ffmpeg(join_command(list_file, joined, p), deadline, limit)
 
-        checked = sync(joined, p)
+        checked = sync(joined, p, extra)
         if checked["problems"]:
             raise RenderError("out of sync: " + "; ".join(checked["problems"]))
         os.replace(joined, out)
@@ -292,8 +302,13 @@ def run(
     out: Path | None = None,
     force: bool = False,
     timeout: float | None = None,
+    title: str | None = None,
+    subtitle: str = "",
 ) -> dict:
-    """Check, plan, render and sync-check, then write a render log next to the output."""
+    """Check, plan, render and sync-check, then write a render log next to the output.
+
+    With a title, a HyperFrames title card in the edit's format goes in front.
+    """
     started = time.monotonic()
     cl = cutlist.load(cut_list)
     sha = file_hash(src)
@@ -305,8 +320,22 @@ def run(
         raise RenderError(f"{out.name}: won't write over the source or the cut list")
     if out.exists() and not force:
         raise RenderError(f"{out} already exists; use --force to replace it")
+    if title is not None and not (p.video and p.fps and info.video):
+        raise RenderError("title cards need a source with video at a known frame rate")
 
-    checked = render(src, out, p, timeout)
+    card = None
+    with tempfile.TemporaryDirectory(
+        dir=out.parent, prefix=f".{out.stem}-card-", ignore_cleanup_errors=True
+    ) as tmp:
+        intro = None
+        if title is not None:
+            intro = Path(tmp) / "card.mkv"
+            fmt = cards.Format(
+                info.video.width, info.video.height, p.fps, info.audio.rate, info.audio.channels
+            )
+            made = cards.render_card(title, intro, fmt, subtitle)
+            card = {"title": title.strip(), "subtitle": subtitle.strip(), **made}
+        checked = render(src, out, p, timeout, intro)
     log = {
         "vidcut": __version__,
         "ffmpeg": ffmpeg_version(),
@@ -320,7 +349,9 @@ def run(
             "kept_for_review": sum(1 for c in cl.cuts if c.action == "keep"),
         },
         "segments": len(p.segments),
+        "kept": round(p.duration, 3),
         "output": {"name": out.name, "sha256": file_hash(out)},
+        "card": card,
         "sync": checked,
     }
     log_path = out.with_name(f"{out.name}.render.json")
