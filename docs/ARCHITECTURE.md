@@ -75,6 +75,7 @@ The inputs are untrusted: a video file can be malformed on purpose, and the tran
 | **Information disclosure** | A file named `talk.mkv` that is really an ffmpeg concat or HLS playlist, so opening it reads another local file or a URL | ffmpeg opens files with a demuxer allow-list (mp4/mov, mkv/webm, wav, mp3, ogg, flac) and the `file` protocol only; a test proves the concat trick works without the list and is refused with it |
 | **Denial of service** | A 10-hour file, a decompression bomb, a container that hangs the decoder | Probe first and refuse over the caps (duration, size, resolution, stream count); decoding and rendering run as child processes with time limits |
 | **Elevation of privilege** | A file name or transcript text injected into an ffmpeg filter graph (`;`, `[`, `movie=`) | ffmpeg gets an argument list, never a shell; the filter graph contains only numbers the code computed; output paths must resolve inside the chosen output folder |
+| **Elevation of privilege** | A chapter title from the transcript or the LLM like `</h1><script>fetch(...)</script>`, run by headless Chrome when a card renders | Titles go into the card as text (`textContent`, or escaped), never as markup; a test renders a hostile title and checks it shows literally. GSAP is vendored with a hash instead of loaded from a CDN, so a render makes no network requests |
 | **Supply chain** | A vulnerable ffmpeg build parsing hostile media | ffmpeg comes from a pinned pip wheel that pip-audit and Dependabot watch; versions recorded in each render log |
 
 ## Decisions
@@ -86,6 +87,12 @@ The inputs are untrusted: a video file can be malformed on purpose, and the tran
 5. **Evaluation media: Creative Commons recordings fetched at run time** by URL and SHA-256 (attribution in the repo), never committed. Plus synthetic clips (generated tones, silence and a click track) for tests. Her own recordings only if she chooses to, and never committed.
 6. **Fillers by timing, not just text.** Whisper is prompted to keep disfluencies, and gaps inside a word sequence where speech energy shows a short voiced sound are candidates. Day 4 reports how well that works; if it doesn't, the README says so.
 7. **No cloud and no AWS in v1.** Everything runs on the laptop; CI runs the tests on synthetic clips.
+8. **HyperFrames for generated graphics** (added 10 Dec 2026, her call). Chapter cards, an intro and outro, and later animated captions are HyperFrames compositions (HTML + GSAP, Apache-2.0) rendered locally by its CLI with headless Chrome. Her footage never goes into them: only text and times the review page has already shown. `vidcut` fills a template, renders the card, adds a silent audio track, and joins it like any other segment. Details from the smoke test on 10 Dec:
+   - CLI pinned to `hyperframes@0.10.7` (at least 7 days old, matching the Dependabot cooldown); Node 22.23 is already on the laptop.
+   - It needs `ffmpeg` *and* `ffprobe` on PATH. They come from a portable FFmpeg 9.1 build (gyan.dev, SHA-256 checked) in the gitignored `.tools/` folder, put on PATH only for HyperFrames commands. Nothing installed system-wide.
+   - Telemetry off with `HYPERFRAMES_NO_TELEMETRY=1`. The CLI downloads its own headless Chrome on first use.
+   - A 3-second 1080p card renders in 17 s with 2 workers (about 256 MB each).
+   - The hosted HyperFrames connector can't author from Claude Code, and would mean sending project content to HeyGen, so it isn't used.
 
 ## Plan (about 10 days)
 
@@ -96,11 +103,11 @@ The inputs are untrusted: a video file can be malformed on purpose, and the tran
 | 3 | Transcription with word timestamps, cache, speed on this laptop |
 | 4 | Silence and filler detection; first numbers on synthetic and one real clip |
 | 5 | Cut list format, schema checks, `vidcut plan` |
-| 6 | Render: trims, joins with audio fades, A/V sync check, render log |
+| 6 | Render: trims, joins with audio fades, A/V sync check, render log; chapter cards with HyperFrames |
 | 7 | Review page (static HTML) |
 | 8 | LLM chapters and clips (Ollama), schema, injection tests |
 | 9 | Evaluation set and numbers; optional paid model with cost estimate; subtitles |
-| 10 | README, demo, limitations |
+| 10 | README, demo (made with HyperFrames), limitations |
 
 ## Limitations known before starting
 
