@@ -1,0 +1,35 @@
+{
+  "speech": "Windows voice (Microsoft Zira), speed-benchmark sentences with um/uh inside",
+  "truth": "SSML bookmarks around each filler",
+  "audio_seconds": 207.0,
+  "results": [
+    {
+      "model": "base",
+      "transcript_times": {
+        "true_fillers": 28,
+        "cuts": 9,
+        "recall": 0.321,
+        "precision": 1.0,
+        "start_error_ms_median": 150,
+        "end_error_ms_median": 165,
+        "left_in_ms_median": 150,
+        "clipped_ms_median": 160,
+        "cuts_clipping_over_30ms": 9
+      }
+    },
+    {
+      "model": "small",
+      "transcript_times": {
+        "true_fillers": 28,
+        "cuts": 27,
+        "recall": 0.964,
+        "precision": 1.0,
+        "start_error_ms_median": 220,
+        "end_error_ms_median": 165,
+        "left_in_ms_median": 220,
+        "clipped_ms_median": 160,
+        "cuts_clipping_over_30ms": 27
+      }
+    }
+  ]
+}
