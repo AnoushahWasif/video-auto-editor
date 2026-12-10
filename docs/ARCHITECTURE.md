@@ -70,7 +70,7 @@ The inputs are untrusted: a video file can be malformed on purpose, and the tran
 | **Spoofing** | A stolen API key used for the paid model | Key only from the environment (`.env` is gitignored); the paid path is off by default |
 | **Tampering** | A hand-edited cut list with a range past the end, or a path in it | Cut list schema checked on load: numbers inside the media's duration, no paths or free text that reaches ffmpeg |
 | **Tampering** | Spoken prompt injection steering the LLM | The model sees transcript text as quoted data and can only answer with ranges in a fixed JSON schema; every range is snapped to real word boundaries and checked; suggestions are proposals the review shows, never edits applied silently |
-| **Repudiation** | "Which settings made this cut?" | Each render writes a small log: hashes of the source and the cut list, model names and versions |
+| **Repudiation** | "Which settings made this cut?" | Each render writes a log next to the output: hashes of the source, the cut list and the output, the vidcut and ffmpeg versions, and the sync check. The cut list doesn't record the transcription model yet, so the log can't either |
 | **Information disclosure** | Someone's recording ends up in git or in a third-party API | Media, audio, transcripts and outputs are gitignored; tests use synthetic clips made at test time; the paid model gets transcript text only, after a cost estimate and an explicit flag |
 | **Information disclosure** | A file named `talk.mkv` that is really an ffmpeg concat or HLS playlist, so opening it reads another local file or a URL | ffmpeg opens files with a demuxer allow-list (mp4/mov, mkv/webm, wav, mp3, ogg, flac) and the `file` protocol only; a test proves the concat trick works without the list and is refused with it |
 | **Denial of service** | A 10-hour file, a decompression bomb, a container that hangs the decoder | Probe first and refuse over the caps (duration, size, resolution, stream count); decoding and rendering run as child processes with time limits |
@@ -93,6 +93,11 @@ The inputs are untrusted: a video file can be malformed on purpose, and the tran
    - Telemetry off with `HYPERFRAMES_NO_TELEMETRY=1`. The CLI downloads its own headless Chrome on first use.
    - A 3-second 1080p card renders in 17 s with 2 workers (about 256 MB each).
    - The hosted HyperFrames connector can't author from Claude Code, and would mean sending project content to HeyGen, so it isn't used.
+9. **How render cuts and joins** (day 6, from measurements on the 3.5 minute test recording with a synthetic 720p picture):
+   - Kept ranges are snapped to whole video frames. Unsnapped, each segment's picture starts up to a frame away from its sound and ffmpeg holds a frame to cover the gap: 12 frames where 15 fit in the test.
+   - Each segment's audio is padded with silence to its exact length (`apad`). A source whose audio stops 0.94 s before its video otherwise gives an edit whose sound runs short of its picture.
+   - Segments are rendered in chunks of 20 (input seeking, lossless PCM audio), then joined with the video copied and the audio encoded once. One filter graph for every segment sends each frame through every trim: 423 segments took 709 s that way, and 60 s in chunks.
+   - After rendering, the audio and video stream lengths must match the plan within a frame plus 50 ms, or the render is refused and nothing is written. Fewer frames than the length needs is a warning only, because a phone's variable frame rate looks the same.
 
 ## Plan (about 10 days)
 
