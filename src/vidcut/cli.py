@@ -7,11 +7,12 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from vidcut import __version__, cutlist, detect, isolate, models, work
+from vidcut import __version__, cutlist, detect, isolate, models, render, work
 from vidcut.audio import PROBE_TIMEOUT
 from vidcut.cutlist import CutListError
 from vidcut.models import ModelError
 from vidcut.probe import MediaError, MediaInfo, probe
+from vidcut.render import RenderError
 from vidcut.transcribe import TranscriptError
 
 
@@ -102,6 +103,23 @@ def cmd_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_render(args: argparse.Namespace) -> int:
+    src = Path(args.file)
+    cl_path = Path(args.cutlist) if args.cutlist else src.with_name(src.stem + ".cutlist.json")
+    out = Path(args.output) if args.output else None
+    log = render.run(src, cl_path, out, force=args.force)
+    s = log["sync"]
+    print(
+        f"wrote {log['output']['name']}: {s['audio']:.1f} s kept of "
+        f"{log['source']['duration']:.1f} s, {log['segments']} segments, "
+        f"in {log['seconds']:.0f} s\n"
+        f"log {log['output']['name']}.render.json"
+    )
+    for w in s["warnings"]:
+        print(f"vidcut: warning: {w}", file=sys.stderr)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="vidcut", description=__doc__)
     parser.add_argument("--version", action="version", version=f"vidcut {__version__}")
@@ -136,12 +154,19 @@ def main(argv: list[str] | None = None) -> int:
     pl.add_argument("--force", action="store_true", help="replace an existing cut list")
     pl.set_defaults(run=cmd_plan)
 
+    r = commands.add_parser("render", help="render a reviewed cut list to a new file")
+    r.add_argument("file")
+    r.add_argument("cutlist", nargs="?", help="cut list path (default: next to the video)")
+    r.add_argument("-o", "--output", help="output path (default: NAME.edited.mp4 next to it)")
+    r.add_argument("--force", action="store_true", help="replace an existing output")
+    r.set_defaults(run=cmd_render)
+
     args = parser.parse_args(argv)
     if not args.command:
         parser.print_help()
         return 0
     try:
         return args.run(args)
-    except (MediaError, ModelError, TranscriptError, CutListError) as e:
+    except (MediaError, ModelError, TranscriptError, CutListError, RenderError) as e:
         print(f"vidcut: {e}", file=sys.stderr)
         return 2

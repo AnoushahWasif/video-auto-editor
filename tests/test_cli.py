@@ -144,3 +144,42 @@ def test_plan_output_option(tmp_path, planned):
     assert cli.main(["plan", "-o", str(out), "--model", "base", str(tmp_path / "talk.mp4")]) == 0
     assert out.is_file()
     assert planned == ["base"]
+
+
+@pytest.fixture
+def reviewed(tmp_path):
+    from vidcut import cutlist as cl_mod
+    from vidcut.probe import probe
+    from vidcut.work import file_hash
+
+    src = write_clip(tmp_path / "talk.mp4", signal([("tone", 1.0), ("silence", 1.0)]),
+                     video=(64, 48, 10))  # fmt: skip
+    source = cl_mod.Source(src.name, file_hash(src), probe(src).duration)
+    cl = cl_mod.build(source, [Range(1.0, 2.0, "silence", "quiet")])
+    cl_mod.save(cl, tmp_path / "talk.cutlist.json")
+    return src, cl
+
+
+def test_render_refuses_an_unreviewed_cut_list(tmp_path, capsys, reviewed):
+    src, _ = reviewed
+    assert cli.main(["render", str(src)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("vidcut: cut list not reviewed") and err.count("\n") == 1
+    assert not (tmp_path / "talk.edited.mp4").exists()
+
+
+def test_render_writes_the_edit_and_its_log(tmp_path, capsys, reviewed):
+    from dataclasses import replace
+
+    from vidcut import cutlist as cl_mod
+
+    src, cl = reviewed
+    cl_mod.save(replace(cl, reviewed=True), tmp_path / "mine.json")
+    assert cli.main(["render", str(src), str(tmp_path / "mine.json")]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("wrote talk.edited.mp4: 1.0 s kept of 2.0 s, 1 segments")
+    assert (tmp_path / "talk.edited.mp4").is_file()
+    assert (tmp_path / "talk.edited.mp4.render.json").is_file()
+
+    assert cli.main(["render", str(src), str(tmp_path / "mine.json")]) == 2
+    assert "already exists" in capsys.readouterr().err
