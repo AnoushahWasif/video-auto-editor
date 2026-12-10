@@ -2,7 +2,7 @@
 
 Turns a long talking-head recording into an edited cut: a Whisper transcript, silences and filler words removed, chapters and short clips suggested by a model, and a review step before anything is rendered.
 
-**Status:** day 5 of about 10. The [architecture](docs/ARCHITECTURE.md) is agreed; so far a file can be checked, its audio decoded, transcribed with word timings, silences and filler words found, and written to a cut list you can edit. Nothing edits video yet.
+**Status:** day 6 of about 10. The [architecture](docs/ARCHITECTURE.md) is agreed; a file can be checked, transcribed with word timings, its silences and filler words written to a cut list you edit, and the reviewed cut list rendered to a new file. No review page, chapters or clips yet.
 
 ## Quick start
 
@@ -14,9 +14,24 @@ uv run vidcut models get small    # 484 MB, pinned revision, checked by SHA-256
 uv run vidcut transcribe talk.mp4 # timed transcript, cached under work/
 uv run vidcut detect talk.mp4     # silences and fillers it would cut, with reasons
 uv run vidcut plan talk.mp4       # writes talk.cutlist.json to review and edit
+# check the cuts, set "reviewed": true, then:
+uv run vidcut render talk.mp4     # writes talk.edited.mp4 and a render log next to it
 ```
 
-No system ffmpeg is needed: PyAV brings its own FFmpeg libraries.
+No system ffmpeg is needed: PyAV brings its own FFmpeg libraries for reading, and the `imageio-ffmpeg` wheel brings an `ffmpeg` program for rendering. That program is a GPL build; vidcut runs it as a separate process and doesn't ship it.
+
+## Rendering
+
+`render` refuses a cut list that isn't marked reviewed, or that was made for a different file. Cuts are snapped to video frames, each join gets a 10 ms audio fade, and afterwards the audio and video lengths of the output are checked against the plan before the file is kept.
+
+The 3.5 minute test recording with a synthetic 720p, 30 fps picture added, on the same laptop as below:
+
+| Cut list | Segments | Kept | Render time | ffmpeg peak memory | Audio vs video |
+|---|---|---|---|---|---|
+| from `vidcut plan` | 58 | 164.9 s | 75 to 102 s | 317 MB | 1 ms apart, 4948 frames |
+| a cut every 0.5 s (stress test) | 423 | 149.4 s | 60 s | 318 MB | 0 ms apart, 4480 frames |
+
+The laptop was busy during these runs, so times varied by about 30% between repeats. The first version put every segment in one ffmpeg filter graph and took 709 s on the stress test; rendering in chunks of 20 segments fixed that (see [decision 9](docs/ARCHITECTURE.md#decisions)).
 
 ## Filler words
 

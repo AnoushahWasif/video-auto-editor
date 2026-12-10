@@ -38,10 +38,12 @@ def write_clip(
     channels: int = 1,
     video: tuple[int, int, int] | None = None,
     audio: bool = True,
+    audio_until: float | None = None,
 ) -> Path:
     """Write samples as .wav (pcm) or .mp4/.mkv (aac, plus h264 video if given).
 
     audio=False writes the video stream only; samples then just set the length.
+    audio_until stops the audio early (seconds) while the video runs the full length.
     """
     layout = "mono" if channels == 1 else "stereo"
     wav = path.suffix == ".wav"
@@ -67,6 +69,8 @@ def write_clip(
 
         if not audio:
             return path
+        if audio_until is not None:
+            samples = samples[: round(audio_until * rate)]
         data = np.tile(samples, (channels, 1))
         if wav:
             data = (data * 32767).astype(np.int16).reshape(1, -1, order="F")

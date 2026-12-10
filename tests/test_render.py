@@ -1,3 +1,4 @@
+import json
 import re
 
 import av
@@ -5,7 +6,7 @@ import numpy as np
 import pytest
 from clips import signal, write_clip
 
-from vidcut import render
+from vidcut import cutlist, render
 from vidcut.cutlist import Cut, CutList, CutListError, Source
 from vidcut.probe import probe
 from vidcut.render import Plan, RenderError
@@ -15,6 +16,7 @@ FPS = 10
 # the only words a filter graph may contain: filter and option names, stream labels
 GRAPH_WORDS = {"trim", "atrim", "setpts", "asetpts", "afade", "concat", "PTS", "STARTPTS"}
 GRAPH_WORDS |= {"start", "end", "t", "in", "out", "d", "st", "n", "v", "a", "outv", "outa"}
+GRAPH_WORDS |= {"apad", "whole_dur"}
 
 
 def cut_list(src, cuts, reviewed=True, duration=None):
@@ -97,9 +99,9 @@ def test_filter_graph_is_numbers_and_fixed_words():
 def test_output_type_is_checked(tmp_path, clip):
     p = Plan(((0.0, 1.0),), video=True)
     with pytest.raises(RenderError, match="must be one of"):
-        render.command(clip, tmp_path / "out.exe", p, tmp_path / "g.txt")
+        render.check_output(tmp_path / "out.exe", p)
     with pytest.raises(RenderError, match="has video"):
-        render.command(clip, tmp_path / "out.wav", p, tmp_path / "g.txt")
+        render.check_output(tmp_path / "out.wav", p)
 
 
 def test_render_keeps_only_the_kept_parts(tmp_path, clip):
@@ -116,6 +118,18 @@ def test_render_keeps_only_the_kept_parts(tmp_path, clip):
     rms = np.sqrt((frames**2).mean(axis=1))
     assert (rms[2:-2] > 0.1).all()
     assert sorted(p.name for p in tmp_path.iterdir()) == ["edited.mp4", "talk.mp4"]
+
+
+def test_audio_that_stops_early_is_padded_with_silence(tmp_path):
+    # the video runs 3 s but the sound stops at 2.5 s, inside the last kept segment
+    samples = signal([("tone", 1.0), ("silence", 1.0), ("tone", 1.0)])
+    src = write_clip(tmp_path / "talk.mp4", samples, video=(64, 48, FPS), audio_until=2.5)
+    cl = cut_list(src, [(1.0, 2.0)])
+    checked = render.render(src, tmp_path / "edited.mp4", render.plan(cl, probe(src)))
+    assert checked["problems"] == []
+    assert checked["audio"] == pytest.approx(checked["video"], abs=0.05)
+    sound, rate = decode_audio(tmp_path / "edited.mp4")
+    assert np.abs(sound[round(1.6 * rate) :]).max() < 0.01  # silence where there was none
 
 
 def test_audio_only_source(tmp_path):
@@ -140,7 +154,9 @@ def join_jump(tmp_path, name):
     return np.abs(np.diff(samples[at - 50 : at + 50])).max()
 
 
-def test_joins_are_faded_so_they_dont_click(tmp_path, monkeypatch):
+@pytest.mark.parametrize("chunk", [20, 1])  # 1: the join is also where two chunks meet
+def test_joins_are_faded_so_they_dont_click(tmp_path, monkeypatch, chunk):
+    monkeypatch.setattr(render, "CHUNK", chunk)
     steady = 0.5 * 2 * np.pi * 660 / 16000  # largest step inside a clean 660 Hz tone
     assert join_jump(tmp_path, "faded") < steady * 1.2
     monkeypatch.setattr(render, "FADE", 1e-6)
@@ -168,3 +184,133 @@ def test_ffmpeg_time_limit(tmp_path, clip):
     with pytest.raises(RenderError, match="gave up"):
         render.render(clip, tmp_path / "edited.mp4", render.plan(cl, probe(clip)), timeout=0.01)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["talk.mp4"]
+
+
+# segments that start and end halfway between 10 fps frames: the video keeps 2 frames of each
+# while the audio keeps 0.25 s, and concat holds a frame to cover every gap
+UNSNAPPED = tuple((0.05 + 0.4 * i, 0.30 + 0.4 * i) for i in range(6))
+
+
+def test_render_returns_a_passing_sync_check(tmp_path, clip):
+    cl = cut_list(clip, [(1.0, 2.0)])
+    checked = render.render(clip, tmp_path / "edited.mp4", render.plan(cl, probe(clip)))
+    assert checked["problems"] == []
+    assert checked["video"] == pytest.approx(2.0, abs=0.11)
+    assert checked["allowed"] == pytest.approx(0.15)
+
+
+def test_sync_check_spots_frames_held_by_unsnapped_cuts(tmp_path, clip):
+    checked = render.render(clip, tmp_path / "a.mp4", Plan(UNSNAPPED, video=True, fps=FPS))
+    assert checked["problems"] == []  # the lengths still match...
+    assert checked["frames"] == 12
+    assert checked["warnings"] == ["12 video frames where 15 fit: some held or skipped"]
+
+    snapped = tuple((render.snap(s, FPS), render.snap(e, FPS)) for s, e in UNSNAPPED)
+    checked = render.render(clip, tmp_path / "b.mp4", Plan(snapped, video=True, fps=FPS))
+    assert checked["warnings"] == []
+    assert abs(checked["frames"] - 18) <= 1  # six 0.3 s pieces at 10 fps
+
+
+def test_out_of_sync_render_is_refused_and_removed(tmp_path, clip, monkeypatch):
+    out = tmp_path / "edited.mp4"
+    p = Plan(((0.0, 1.0),), video=True, fps=FPS)
+    monkeypatch.setattr(render, "measure", lambda path: {"audio": 1.0, "video": 1.4, "frames": 10})
+    with pytest.raises(RenderError, match="out of sync: video is 1.400 s, audio is 1.000 s"):
+        render.render(clip, out, p)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["talk.mp4"]
+
+
+def test_sync_check_needs_both_streams(tmp_path):
+    src = write_clip(tmp_path / "video-only.mp4", signal([("tone", 1.0)]), video=(64, 48, FPS),
+                     audio=False)  # fmt: skip
+    checked = render.sync(src, Plan(((0.0, 1.0),), video=True, fps=FPS))
+    assert checked["problems"] == ["no audio in the output"]
+
+
+def run_dir(tmp_path, clip, reviewed=True):
+    path = tmp_path / "talk.cutlist.json"
+    cutlist.save(cut_list(clip, [(1.0, 2.0)], reviewed=reviewed), path)
+    return path
+
+
+def test_run_renders_and_writes_a_log(tmp_path, clip):
+    cl_path = run_dir(tmp_path, clip)
+    log = render.run(clip, cl_path)
+    out = tmp_path / "talk.edited.mp4"
+    assert out.is_file()
+    saved = json.loads((tmp_path / "talk.edited.mp4.render.json").read_text("utf-8"))
+    assert saved == log
+    assert log["source"]["sha256"] == file_hash(clip)
+    assert log["cut_list"]["sha256"] == file_hash(cl_path)
+    assert log["output"]["sha256"] == file_hash(out)
+    assert log["ffmpeg"].startswith("ffmpeg version")
+    assert log["segments"] == 2 and log["cut_list"]["cuts"] == 1
+    assert log["sync"]["problems"] == []
+
+
+def test_run_refuses_unreviewed_before_rendering(tmp_path, clip):
+    cl_path = run_dir(tmp_path, clip, reviewed=False)
+    with pytest.raises(CutListError, match="not reviewed"):
+        render.run(clip, cl_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["talk.cutlist.json", "talk.mp4"]
+
+
+def test_run_never_overwrites_without_force(tmp_path, clip):
+    cl_path = run_dir(tmp_path, clip)
+    (tmp_path / "talk.edited.mp4").write_bytes(b"an earlier render")
+    with pytest.raises(RenderError, match="already exists"):
+        render.run(clip, cl_path)
+    assert (tmp_path / "talk.edited.mp4").read_bytes() == b"an earlier render"
+    render.run(clip, cl_path, force=True)
+    assert probe(tmp_path / "talk.edited.mp4").duration == pytest.approx(2.0, abs=0.1)
+
+
+@pytest.mark.parametrize("target", ["talk.mp4", "talk.cutlist.json"])
+def test_run_never_writes_over_its_inputs_even_with_force(tmp_path, clip, target):
+    cl_path = run_dir(tmp_path, clip)
+    before = file_hash(tmp_path / target)
+    with pytest.raises(RenderError, match="won't write over"):
+        render.run(clip, cl_path, out=tmp_path / "." / target, force=True)
+    assert file_hash(tmp_path / target) == before
+
+
+@pytest.mark.parametrize(
+    ("name", "video", "expected"),
+    [
+        ("talk.mp4", True, "talk.edited.mp4"),
+        ("talk.MKV", True, "talk.edited.mkv"),
+        ("talk.webm", True, "talk.edited.mp4"),
+        ("talk.wav", False, "talk.edited.wav"),
+        ("talk.mp3", False, "talk.edited.m4a"),
+    ],
+)
+def test_default_output(tmp_path, name, video, expected):
+    p = Plan(((0.0, 1.0),), video=video)
+    assert render.default_output(tmp_path / name, p).name == expected
+
+
+def test_chunks_restart_their_times_at_zero():
+    p = Plan(((0.0, 1.0), (2.0, 3.0), (4.0, 4.5)), video=True, fps=10)
+    parts = render.chunks(p, size=2)
+    assert [c.offset for c in parts] == [0.0, 4.0]
+    assert parts[0].segments == ((0.0, 1.0), (2.0, 3.0))
+    assert parts[1].segments == ((0.0, 0.5),)
+    assert sum(c.duration for c in parts) == p.duration
+
+
+def test_many_chunks_give_the_same_edit(tmp_path, clip, monkeypatch):
+    cl = cut_list(clip, [(0.3, 0.5), (1.0, 2.0), (2.2, 2.4)])
+    p = render.plan(cl, probe(clip))
+    one = render.render(clip, tmp_path / "one.mp4", p)
+    monkeypatch.setattr(render, "CHUNK", 1)
+    many = render.render(clip, tmp_path / "many.mp4", p)
+    assert many["problems"] == [] and many["warnings"] == []
+    assert (many["audio"], many["video"], many["frames"]) == (
+        one["audio"],
+        one["video"],
+        one["frames"],
+    )
+    a, _ = decode_audio(tmp_path / "one.mp4")
+    b, _ = decode_audio(tmp_path / "many.mp4")
+    n = min(len(a), len(b))
+    assert np.abs(a[:n] - b[:n]).max() < 0.05
