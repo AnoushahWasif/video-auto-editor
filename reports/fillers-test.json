@@ -1,0 +1,61 @@
+{
+  "speech": "Windows voice (Microsoft Zira), speed-benchmark sentences with um/uh inside",
+  "truth": "SSML bookmarks around each filler",
+  "split": "test",
+  "seed": 23,
+  "audio_seconds": 211.4,
+  "results": [
+    {
+      "model": "base",
+      "transcript_times": {
+        "true_fillers": 29,
+        "cuts": 17,
+        "recall": 0.586,
+        "precision": 1.0,
+        "start_error_ms_median": 235,
+        "end_error_ms_median": 140,
+        "left_in_ms_median": 235,
+        "clipped_ms_median": 140,
+        "cuts_clipping_over_30ms": 17
+      },
+      "audio_edges": {
+        "true_fillers": 29,
+        "cuts": 7,
+        "recall": 0.241,
+        "precision": 1.0,
+        "start_error_ms_median": 20,
+        "end_error_ms_median": -30,
+        "left_in_ms_median": 50,
+        "clipped_ms_median": 0,
+        "cuts_clipping_over_30ms": 0,
+        "sent_to_review": 10
+      }
+    },
+    {
+      "model": "small",
+      "transcript_times": {
+        "true_fillers": 29,
+        "cuts": 28,
+        "recall": 0.931,
+        "precision": 0.964,
+        "start_error_ms_median": 235,
+        "end_error_ms_median": 150,
+        "left_in_ms_median": 235,
+        "clipped_ms_median": 140,
+        "cuts_clipping_over_30ms": 27
+      },
+      "audio_edges": {
+        "true_fillers": 29,
+        "cuts": 16,
+        "recall": 0.552,
+        "precision": 1.0,
+        "start_error_ms_median": 37,
+        "end_error_ms_median": -18,
+        "left_in_ms_median": 50,
+        "clipped_ms_median": 0,
+        "cuts_clipping_over_30ms": 3,
+        "sent_to_review": 12
+      }
+    }
+  ]
+}
