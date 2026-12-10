@@ -2,7 +2,7 @@
 
 Turns a long talking-head recording into an edited cut: a Whisper transcript, silences and filler words removed, chapters and short clips suggested by a model, and a review step before anything is rendered.
 
-**Status:** day 6 of about 10. The [architecture](docs/ARCHITECTURE.md) is agreed; a file can be checked, transcribed with word timings, its silences and filler words written to a cut list you edit, and the reviewed cut list rendered to a new file. No review page, chapters or clips yet.
+**Status:** day 6 of about 10. The [architecture](docs/ARCHITECTURE.md) is agreed; a file can be checked, transcribed with word timings, its silences and filler words written to a cut list you edit, and the reviewed cut list rendered to a new file, optionally with a title card. No review page, chapters or clips yet.
 
 ## Quick start
 
@@ -16,6 +16,7 @@ uv run vidcut detect talk.mp4     # silences and fillers it would cut, with reas
 uv run vidcut plan talk.mp4       # writes talk.cutlist.json to review and edit
 # check the cuts, set "reviewed": true, then:
 uv run vidcut render talk.mp4     # writes talk.edited.mp4 and a render log next to it
+uv run vidcut render talk.mp4 --title "Why the tests failed"   # with a 3 s title card first
 ```
 
 No system ffmpeg is needed: PyAV brings its own FFmpeg libraries for reading, and the `imageio-ffmpeg` wheel brings an `ffmpeg` program for rendering. That program is a GPL build; vidcut runs it as a separate process and doesn't ship it.
@@ -31,7 +32,15 @@ The 3.5 minute test recording with a synthetic 720p, 30 fps picture added, on th
 | from `vidcut plan` | 58 | 164.9 s | 75 to 102 s | 317 MB | 1 ms apart, 4948 frames |
 | a cut every 0.5 s (stress test) | 423 | 149.4 s | 60 s | 318 MB | 0 ms apart, 4480 frames |
 
-The laptop was busy during these runs, so times varied by about 30% between repeats. The first version put every segment in one ffmpeg filter graph and took 709 s on the stress test; rendering in chunks of 20 segments fixed that (see [decision 9](docs/ARCHITECTURE.md#decisions)).
+The laptop was busy during these runs, so times varied by about 30% between repeats.
+
+### Title cards
+
+`--title` puts a 3-second animated card in front of the edit. It's a [HyperFrames](https://github.com/heygen-com/hyperframes) composition (HTML and GSAP) rendered on this machine by headless Chrome, then converted to the video's size, frame rate and audio format so it joins like any other segment. It needs Node.js; ffmpeg and ffprobe for HyperFrames can sit in `.tools/ffmpeg-*/bin`. GSAP is downloaded from npm on first use and checked by hash rather than committed, because its licence doesn't clearly allow redistribution.
+
+Titles will come from transcripts and a language model, so they're treated as hostile: the template sets them as text, never as HTML. `make test-cards` renders a title made of `<style>` and `<img onerror>` markup that would turn the page red, and checks the frame shows the markup as plain text on the normal dark background.
+
+A card is slow to make: 70 to 160 s on this laptop, most of it HyperFrames starting and closing Chrome. With the 58-segment edit above, a titled render took 195 s and came out 1 ms apart in audio and video. The first version put every segment in one ffmpeg filter graph and took 709 s on the stress test; rendering in chunks of 20 segments fixed that (see [decision 9](docs/ARCHITECTURE.md#decisions)).
 
 ## Filler words
 

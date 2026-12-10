@@ -156,12 +156,12 @@ def test_no_node_means_no_cards(tmp_path, monkeypatch):
 
 def test_convert_command_is_numbers_only(tmp_path):
     args = cards.convert_command(
-        tmp_path / "raw.mp4", tmp_path / "c.mkv", Format(1280, 720, 29.97, 48000, 2)
+        tmp_path / "raw.mp4", tmp_path / "c.mkv", Format(1280, 720, 30000 / 1001, 48000, 2)
     )
     graph = args[args.index("-vf") + 1]
     assert graph == (
         "scale=1280:720:force_original_aspect_ratio=decrease,"
-        "pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=0x11151a,fps=29.970000,format=yuv420p"
+        "pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=0x11151a,fps=30000/1001,format=yuv420p"
     )
     assert "anullsrc=r=48000:cl=stereo" in args
     assert args[args.index("-c:a") + 1] == "pcm_s16le"

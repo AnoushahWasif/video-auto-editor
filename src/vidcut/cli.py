@@ -9,6 +9,7 @@ from pathlib import Path
 
 from vidcut import __version__, cutlist, detect, isolate, models, render, work
 from vidcut.audio import PROBE_TIMEOUT
+from vidcut.cards import CardError
 from vidcut.cutlist import CutListError
 from vidcut.models import ModelError
 from vidcut.probe import MediaError, MediaInfo, probe
@@ -107,11 +108,12 @@ def cmd_render(args: argparse.Namespace) -> int:
     src = Path(args.file)
     cl_path = Path(args.cutlist) if args.cutlist else src.with_name(src.stem + ".cutlist.json")
     out = Path(args.output) if args.output else None
-    log = render.run(src, cl_path, out, force=args.force)
+    log = render.run(src, cl_path, out, force=args.force, title=args.title, subtitle=args.subtitle)
     s = log["sync"]
+    card = ", after a title card" if log["card"] else ""
     print(
-        f"wrote {log['output']['name']}: {s['audio']:.1f} s kept of "
-        f"{log['source']['duration']:.1f} s, {log['segments']} segments, "
+        f"wrote {log['output']['name']}: {log['kept']:.1f} s kept of "
+        f"{log['source']['duration']:.1f} s, {log['segments']} segments{card}, "
         f"in {log['seconds']:.0f} s\n"
         f"log {log['output']['name']}.render.json"
     )
@@ -159,6 +161,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("cutlist", nargs="?", help="cut list path (default: next to the video)")
     r.add_argument("-o", "--output", help="output path (default: NAME.edited.mp4 next to it)")
     r.add_argument("--force", action="store_true", help="replace an existing output")
+    r.add_argument("--title", help="put a 3 s title card in front (HyperFrames, needs Node)")
+    r.add_argument("--subtitle", default="", help="smaller line under the title")
     r.set_defaults(run=cmd_render)
 
     args = parser.parse_args(argv)
@@ -167,6 +171,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         return args.run(args)
-    except (MediaError, ModelError, TranscriptError, CutListError, RenderError) as e:
+    except (
+        MediaError, ModelError, TranscriptError, CutListError, RenderError, CardError
+    ) as e:  # fmt: skip
         print(f"vidcut: {e}", file=sys.stderr)
         return 2

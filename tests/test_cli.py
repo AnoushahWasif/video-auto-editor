@@ -183,3 +183,38 @@ def test_render_writes_the_edit_and_its_log(tmp_path, capsys, reviewed):
 
     assert cli.main(["render", str(src), str(tmp_path / "mine.json")]) == 2
     assert "already exists" in capsys.readouterr().err
+
+
+def test_render_with_a_title_card(tmp_path, capsys, reviewed, monkeypatch):
+    from dataclasses import replace
+
+    from test_render import stand_in_card
+
+    from vidcut import cutlist as cl_mod
+    from vidcut import render
+
+    src, cl = reviewed
+    cl_mod.save(replace(cl, reviewed=True), tmp_path / "talk.cutlist.json")
+    asked = []
+
+    def fake(title, out, fmt, subtitle=""):
+        asked.append((title, subtitle))
+        return stand_in_card(out, fmt)
+
+    monkeypatch.setattr(render.cards, "render_card", fake)
+    args = ["render", str(src), "--title", "<b>Intro</b>", "--subtitle", "part 1"]
+    assert cli.main(args) == 0
+    assert "1.0 s kept of 2.0 s, 1 segments, after a title card" in capsys.readouterr().out
+    assert asked == [("<b>Intro</b>", "part 1")]
+
+
+def test_bad_title_is_one_line_and_exit_2(tmp_path, capsys, reviewed):
+    from dataclasses import replace
+
+    from vidcut import cutlist as cl_mod
+
+    src, cl = reviewed
+    cl_mod.save(replace(cl, reviewed=True), tmp_path / "talk.cutlist.json")
+    assert cli.main(["render", str(src), "--title", "x" * 500]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("vidcut: title: longer than 120") and err.count("\n") == 1

@@ -1,12 +1,15 @@
 import json
 import re
+import subprocess
+from fractions import Fraction
 
 import av
 import numpy as np
 import pytest
 from clips import signal, write_clip
 
-from vidcut import cutlist, render
+from vidcut import cards, cutlist, render
+from vidcut.cards import CardError
 from vidcut.cutlist import Cut, CutList, CutListError, Source
 from vidcut.probe import probe
 from vidcut.render import Plan, RenderError
@@ -314,3 +317,70 @@ def test_many_chunks_give_the_same_edit(tmp_path, clip, monkeypatch):
     b, _ = decode_audio(tmp_path / "many.mp4")
     n = min(len(a), len(b))
     assert np.abs(a[:n] - b[:n]).max() < 0.05
+
+
+def stand_in_card(out, fmt):
+    """A card made by the same conversion as a real one, from a test pattern (no HyperFrames)."""
+    raw = out.with_name("raw.mp4")
+    pattern = "testsrc2=size=320x240:rate=30:duration=3"
+    subprocess.run(
+        [render.ffmpeg(), "-v", "error", "-y", "-f", "lavfi", "-i", pattern, str(raw)], check=True
+    )
+    subprocess.run(cards.convert_command(raw, out, fmt), check=True, capture_output=True)
+    raw.unlink()
+    return {"hyperframes": "stand-in", "chrome": "none", "gsap": "none", "seconds": 0.0}
+
+
+@pytest.fixture
+def stand_in(monkeypatch):
+    asked = []
+
+    def fake(title, out, fmt, subtitle=""):
+        asked.append((title, subtitle, fmt))
+        return stand_in_card(out, fmt)
+
+    monkeypatch.setattr(render.cards, "render_card", fake)
+    return asked
+
+
+def test_title_card_goes_in_front(tmp_path, clip, stand_in):
+    log = render.run(clip, run_dir(tmp_path, clip), title="  Why tests fail ", subtitle="part 1")
+    s = log["sync"]
+    assert s["planned"] == pytest.approx(5.0, abs=0.05)
+    assert s["problems"] == [] and s["warnings"] == [] and s["frames"] == 50
+    assert log["card"]["title"] == "Why tests fail" and log["card"]["hyperframes"] == "stand-in"
+    _, subtitle, fmt = stand_in[0]
+    assert subtitle == "part 1"
+    assert (fmt.width, fmt.height, fmt.fps, fmt.rate, fmt.channels) == (64, 48, 10.0, 16000, 1)
+
+    sound, rate = decode_audio(tmp_path / "talk.edited.mp4")
+    assert np.abs(sound[: int(2.9 * rate)]).max() < 0.01  # the card is silent
+    assert np.abs(sound[int(3.2 * rate) : int(3.8 * rate)]).max() > 0.3  # then the talk
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "talk.cutlist.json", "talk.edited.mp4", "talk.edited.mp4.render.json", "talk.mp4"
+    ]  # fmt: skip
+
+
+def test_title_card_on_an_ntsc_source(tmp_path, stand_in):
+    samples = signal([("tone", 1.0), ("silence", 1.0), ("tone", 1.0)])
+    src = write_clip(tmp_path / "talk.mp4", samples, video=(64, 48, Fraction(30000, 1001)))
+    log = render.run(src, run_dir(tmp_path, src), title="NTSC")
+    s = log["sync"]
+    assert stand_in[0][2].fps == pytest.approx(30000 / 1001)
+    assert s["problems"] == [] and s["warnings"] == []
+    assert abs(s["video"] - s["audio"]) < 0.04
+
+
+def test_title_needs_a_video_source(tmp_path, stand_in):
+    src = write_clip(tmp_path / "talk.wav", signal([("tone", 1.0), ("silence", 1.0)]))
+    cutlist.save(cut_list(src, [(1.0, 2.0)]), tmp_path / "talk.cutlist.json")
+    with pytest.raises(RenderError, match="need a source with video"):
+        render.run(src, tmp_path / "talk.cutlist.json", title="Title")
+    assert stand_in == []
+
+
+def test_bad_title_is_refused_before_anything_is_written(tmp_path, clip):
+    cl_path = run_dir(tmp_path, clip)
+    with pytest.raises(CardError, match="control characters"):
+        render.run(clip, cl_path, title="Intro\x1b[2J")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["talk.cutlist.json", "talk.mp4"]
