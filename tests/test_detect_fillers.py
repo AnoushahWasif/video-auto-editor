@@ -1,6 +1,8 @@
+import numpy as np
 import pytest
 
 from vidcut import detect
+from vidcut.detect import Range
 from vidcut.transcribe import Word
 
 
@@ -29,3 +31,65 @@ def test_filler_ranges_keep_the_transcript_times():
 
 def test_zero_length_filler_is_skipped():
     assert detect.fillers([Word(1.0, 1.0, " um", 0.5)]) == []
+
+
+LOUD, DIP = -10.0, -40.0
+
+
+def db_frames(seconds, dips):
+    """Loud speech throughout, with quiet dips at the given (start, end) times."""
+    db = np.full(int(seconds / detect.FRAME), LOUD, dtype=np.float32)
+    for start, end in dips:
+        db[round(start / detect.FRAME) : round(end / detect.FRAME)] = DIP
+    return db
+
+
+def late(start, end):
+    return Range(start, end, "filler", '"um" (confidence 0.80)')
+
+
+def test_cut_moves_onto_the_dips_before_late_edges():
+    # true filler 1.00-1.30 with dips around it; the transcript says 1.18-1.48
+    db = db_frames(3.0, [(0.96, 1.00), (1.30, 1.34)])
+    [r] = detect.filler_edges([late(1.18, 1.48)], db)
+    assert r.kind == "filler"
+    assert (r.start, r.end) == (pytest.approx(0.98), pytest.approx(1.32))
+    assert r.reason.endswith("cut at quiet edges")
+
+
+def test_no_dip_means_review_not_cut():
+    db = db_frames(3.0, [(0.96, 1.00)])  # nothing near the end: runs into the next word
+    [r] = detect.filler_edges([late(1.18, 1.48)], db)
+    assert r.kind == "filler-review"
+    assert (r.start, r.end) == (1.18, 1.48)
+    assert "check by ear" in r.reason
+
+
+def test_dip_after_the_edge_is_not_used():
+    # the only quiet frames are after the transcript's edges, inside the next word's span
+    db = db_frames(3.0, [(1.20, 1.24), (1.50, 1.54)])
+    [r] = detect.filler_edges([late(1.18, 1.48)], db)
+    assert r.kind == "filler-review"
+
+
+def test_dip_is_relative_to_the_loudness_nearby():
+    db = db_frames(3.0, [(0.96, 1.00), (1.30, 1.34)]) - 30  # a quiet speaker
+    [r] = detect.filler_edges([late(1.18, 1.48)], db)
+    assert r.kind == "filler"
+
+
+def test_edges_too_close_together_go_to_review():
+    db = db_frames(3.0, [(1.14, 1.18)])  # one dip serves as both edges
+    [r] = detect.filler_edges([late(1.18, 1.20)], db)
+    assert r.kind == "filler-review"
+
+
+def test_other_ranges_pass_through():
+    silence = Range(0.5, 1.5, "silence", "quiet")
+    assert detect.filler_edges([silence], db_frames(3.0, [])) == [silence]
+
+
+def test_filler_past_the_audio_goes_to_review():
+    [r] = detect.filler_edges([late(5.0, 5.2)], db_frames(3.0, []))
+    assert r.kind == "filler-review"
+    assert r.reason.endswith("no audio to check")
