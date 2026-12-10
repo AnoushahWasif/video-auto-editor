@@ -25,6 +25,9 @@ out/
 # Downloaded speech models
 models/
 
+# Portable tools (ffmpeg with ffprobe for HyperFrames renders)
+.tools/
+
 # Local env
 .env
 .DS_Store
