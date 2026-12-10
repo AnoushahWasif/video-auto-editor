@@ -7,8 +7,9 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from vidcut import __version__, detect, isolate, models, work
+from vidcut import __version__, cutlist, detect, isolate, models, work
 from vidcut.audio import PROBE_TIMEOUT
+from vidcut.cutlist import CutListError
 from vidcut.models import ModelError
 from vidcut.probe import MediaError, MediaInfo, probe
 from vidcut.transcribe import TranscriptError
@@ -82,6 +83,25 @@ def cmd_detect(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_plan(args: argparse.Namespace) -> int:
+    src = Path(args.file)
+    out = Path(args.output) if args.output else src.with_name(src.stem + ".cutlist.json")
+    if out.exists() and not args.force:
+        raise CutListError(
+            f"{out} already exists and may hold your edits; use --force to replace it"
+        )
+    cl = work.plan(src, args.model)
+    cutlist.save(cl, out)
+    s = cutlist.summary(cl)
+    print(
+        f"wrote {out}\n"
+        f"keeps {s['kept']:.1f} s of {s['duration']:.1f} s "
+        f"({s['cut']:.1f} s cut, {s['joins']} joins); "
+        f"{s['left_for_review']} filler(s) left for review. Not reviewed yet."
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="vidcut", description=__doc__)
     parser.add_argument("--version", action="version", version=f"vidcut {__version__}")
@@ -109,12 +129,19 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--json", action="store_true", help="print JSON instead of text")
     d.set_defaults(run=cmd_detect)
 
+    pl = commands.add_parser("plan", help="write the cut list for a recording, to review")
+    pl.add_argument("file")
+    pl.add_argument("--model", default="small", choices=list(models.MODELS))
+    pl.add_argument("-o", "--output", help="cut list path (default: next to the video)")
+    pl.add_argument("--force", action="store_true", help="replace an existing cut list")
+    pl.set_defaults(run=cmd_plan)
+
     args = parser.parse_args(argv)
     if not args.command:
         parser.print_help()
         return 0
     try:
         return args.run(args)
-    except (MediaError, ModelError, TranscriptError) as e:
+    except (MediaError, ModelError, TranscriptError, CutListError) as e:
         print(f"vidcut: {e}", file=sys.stderr)
         return 2
