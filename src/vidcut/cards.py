@@ -26,6 +26,8 @@ from pathlib import Path
 
 import imageio_ffmpeg
 
+from vidcut import encode
+
 HYPERFRAMES = "hyperframes@0.10.7"
 TEMPLATE = Path(__file__).parent / "cards" / "title.html"
 TOOLS_DIR = Path(__file__).resolve().parents[2] / ".tools"
@@ -35,6 +37,8 @@ MAX_TITLE = 120
 MAX_SUBTITLE = 160
 MAX_DOWNLOAD = 10 * 1024 * 1024
 # ffmpeg's default layout for each channel count, for the silent track
+# swscale's name for each of ffmpeg's colour matrix numbers
+MATRICES = {1: "bt709", 4: "fcc", 5: "bt601", 6: "smpte170m", 7: "smpte240m", 9: "bt2020"}
 LAYOUTS = {1: "mono", 2: "stereo", 3: "2.1", 4: "quad", 5: "5.0", 6: "5.1", 7: "6.1", 8: "7.1"}
 
 # GSAP isn't committed: its Standard licence allows use but says nothing about redistribution, so
@@ -61,6 +65,7 @@ class Format:
     fps: float
     rate: int
     channels: int
+    color: tuple[int, int, int, int] = (0, 2, 2, 2)  # the source's, as probe reports it
 
 
 def clean(text: str, limit: int, where: str, required: bool = True) -> str:
@@ -173,12 +178,19 @@ def _layout(channels: int) -> str:
 def convert_command(raw: Path, out: Path, fmt: Format) -> list[str]:
     """The card at the edit's size and frame rate, with a silent track in its audio format."""
     w, h = int(fmt.width), int(fmt.height)
+    rng, space = int(fmt.color[0]), int(fmt.color[1])
+    # Pixels in the matrix a player will use for the source (an untagged one is read as BT.709
+    # from 720 lines up, BT.601 below), then the source's own tags, so the card's H.264 headers
+    # match the edit's and it can be joined by stream copy.
+    matrix = MATRICES.get(space, "bt709" if h >= 720 else "bt601")
+    full = rng == 2
     # as an exact fraction: 29.970030 frames a second drifts against a 30000/1001 source
     fps = Fraction(float(fmt.fps)).limit_denominator(1001)
     video = (
-        f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+        f"scale={w}:{h}:force_original_aspect_ratio=decrease:"
+        f"out_color_matrix={matrix}:out_range={'pc' if full else 'tv'},"
         f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x11151a,"
-        f"fps={fps.numerator}/{fps.denominator},format=yuv420p"
+        f"fps={fps.numerator}/{fps.denominator},format=yuv420p,setsar=1,{encode.color(fmt.color)}"
     )
     silence = f"anullsrc=r={int(fmt.rate)}:cl={_layout(fmt.channels)}"
     pcm = out.suffix.lower() in {".mkv", ".wav"}
@@ -187,7 +199,7 @@ def convert_command(raw: Path, out: Path, fmt: Format) -> list[str]:
         "-protocol_whitelist", "file", "-i", str(raw),
         "-f", "lavfi", "-i", silence,
         "-map", "0:v", "-map", "1:a", "-t", f"{SECONDS:.3f}", "-vf", video,
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+        *encode.VIDEO,
         *(["-c:a", "pcm_s16le"] if pcm else ["-c:a", "aac", "-b:a", "192k"]),
         str(out.resolve()),
     ]  # fmt: skip
