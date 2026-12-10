@@ -7,7 +7,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from vidcut import __version__, isolate, models, work
+from vidcut import __version__, detect, isolate, models, work
 from vidcut.audio import PROBE_TIMEOUT
 from vidcut.models import ModelError
 from vidcut.probe import MediaError, MediaInfo, probe
@@ -64,6 +64,24 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_detect(args: argparse.Namespace) -> int:
+    src = Path(args.file)
+    t, _ = work.get_transcript(src, args.model)
+    ranges = detect.find(work.get_audio(src), t.words)
+    if args.json:
+        print(json.dumps([asdict(r) for r in ranges], indent=2))
+        return 0
+    for r in ranges:
+        print(f"{r.kind:<14} {_clock(r.start)} - {_clock(r.end)}  {r.reason}")
+    cut = sum(r.length for r in ranges if r.kind != "filler-review")
+    review = sum(1 for r in ranges if r.kind == "filler-review")
+    print(
+        f"\n{cut:.1f} s of {t.duration:.1f} s would be cut; {review} filler(s) left in for review",
+        file=sys.stderr,
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="vidcut", description=__doc__)
     parser.add_argument("--version", action="version", version=f"vidcut {__version__}")
@@ -84,6 +102,12 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("file")
     t.add_argument("--model", default="small", choices=list(models.MODELS))
     t.set_defaults(run=cmd_transcribe)
+
+    d = commands.add_parser("detect", help="silences and filler words to cut, with reasons")
+    d.add_argument("file")
+    d.add_argument("--model", default="small", choices=list(models.MODELS))
+    d.add_argument("--json", action="store_true", help="print JSON instead of text")
+    d.set_defaults(run=cmd_detect)
 
     args = parser.parse_args(argv)
     if not args.command:
