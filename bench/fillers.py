@@ -97,14 +97,25 @@ def run_one(model: str, samples_path: Path, truth_path: Path) -> dict:
     t = transcribe(samples, model)
     db = detect.loudness(samples)
     line = detect.threshold(db)
-    cuts = [(r.start, r.end) for r in detect.fillers(t.words)]
-    return {"model": model, "transcript_times": score(truth, cuts, db, line)}
+    found = detect.fillers(t.words)
+    edged = detect.filler_edges(found, db)
+    auto = [(r.start, r.end) for r in edged if r.kind == "filler"]
+    return {
+        "model": model,
+        "transcript_times": score(truth, [(r.start, r.end) for r in found], db, line),
+        "audio_edges": {
+            **score(truth, auto, db, line),
+            "sent_to_review": sum(1 for r in edged if r.kind == "filler-review"),
+        },
+    }
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--minutes", type=float, default=4.0)
     parser.add_argument("--models", nargs="+", default=["base", "small"])
+    # dev (seed 11) is what the edge settings were chosen on; test (seed 23) is scored once
+    parser.add_argument("--split", choices=["dev", "test"], default="dev")
     parser.add_argument("--one", nargs=3, metavar=("MODEL", "SAMPLES", "TRUTH"))
     args = parser.parse_args()
 
@@ -119,9 +130,11 @@ def main() -> None:
 
     work = ROOT / "work" / "bench"
     work.mkdir(parents=True, exist_ok=True)
-    truth = speak_marked(work / "fillers.wav", script(args.minutes))
-    (work / "fillers-truth.json").write_text(json.dumps(truth), encoding="utf-8")
-    audio.extract(work / "fillers.wav", work / "fillers.f32")
+    name = "fillers" if args.split == "dev" else "fillers-test"
+    seed = 11 if args.split == "dev" else 23
+    truth = speak_marked(work / f"{name}.wav", script(args.minutes, seed))
+    (work / f"{name}-truth.json").write_text(json.dumps(truth), encoding="utf-8")
+    audio.extract(work / f"{name}.wav", work / f"{name}.f32")
 
     results = []
     for model in args.models:
@@ -131,8 +144,8 @@ def main() -> None:
                 __file__,
                 "--one",
                 model,
-                str(work / "fillers.f32"),
-                str(work / "fillers-truth.json"),
+                str(work / f"{name}.f32"),
+                str(work / f"{name}-truth.json"),
             ],
             check=True,
             capture_output=True,
@@ -145,10 +158,12 @@ def main() -> None:
     report = {
         "speech": "Windows voice (Microsoft Zira), speed-benchmark sentences with um/uh inside",
         "truth": "SSML bookmarks around each filler",
-        "audio_seconds": round(len(audio.load(work / "fillers.f32")) / 16000, 1),
+        "split": args.split,
+        "seed": seed,
+        "audio_seconds": round(len(audio.load(work / f"{name}.f32")) / 16000, 1),
         "results": results,
     }
-    out_path = ROOT / "reports" / "fillers.json"
+    out_path = ROOT / "reports" / ("fillers.json" if args.split == "dev" else "fillers-test.json")
     out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"wrote {out_path.relative_to(ROOT)}")
 
