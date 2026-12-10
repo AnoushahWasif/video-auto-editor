@@ -160,11 +160,27 @@ def test_convert_command_is_numbers_only(tmp_path):
     )
     graph = args[args.index("-vf") + 1]
     assert graph == (
-        "scale=1280:720:force_original_aspect_ratio=decrease,"
-        "pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=0x11151a,fps=30000/1001,format=yuv420p"
+        "scale=1280:720:force_original_aspect_ratio=decrease:out_color_matrix=bt709:out_range=tv,"
+        "pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=0x11151a,fps=30000/1001,format=yuv420p,setsar=1,"
+        "setparams=range=0:color_primaries=2:color_trc=2:colorspace=2"
     )
     assert "anullsrc=r=48000:cl=stereo" in args
     assert args[args.index("-c:a") + 1] == "pcm_s16le"
+
+
+@pytest.mark.parametrize(
+    ("height", "color", "matrix", "out_range"),
+    [
+        (480, (0, 2, 2, 2), "bt601", "tv"),  # untagged SD is read as BT.601
+        (720, (0, 2, 2, 2), "bt709", "tv"),  # untagged HD as BT.709
+        (480, (1, 1, 1, 1), "bt709", "tv"),  # tagged: use the tag
+        (1080, (2, 5, 5, 6), "bt601", "pc"),  # full range
+    ],
+)
+def test_card_pixels_follow_the_source_colours(tmp_path, height, color, matrix, out_range):
+    fmt = Format(640, height, 30.0, 48000, 2, color)
+    graph = cards.convert_command(tmp_path / "raw.mp4", tmp_path / "c.mkv", fmt)
+    assert f"out_color_matrix={matrix}:out_range={out_range}," in " ".join(graph)
 
 
 # The full render needs Node, HyperFrames' own Chrome and about a minute per card.

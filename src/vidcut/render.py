@@ -18,7 +18,7 @@ from pathlib import Path
 
 import imageio_ffmpeg
 
-from vidcut import __version__, cards, cutlist, isolate
+from vidcut import __version__, cards, cutlist, encode, isolate
 from vidcut.audio import PROBE_TIMEOUT
 from vidcut.cutlist import CutList, CutListError, matches, segments
 from vidcut.probe import FORMATS, MediaInfo, open_media, probe
@@ -82,6 +82,12 @@ def plan(cl: CutList, info: MediaInfo) -> Plan:
             f"cut list says the source is {cl.source.duration:.2f} s, the file is "
             f"{info.duration:.2f} s"
         )
+    if info.video and info.video.sar not in (None, 1.0):
+        # every piece is marked square so a title card can join by stream copy
+        raise RenderError(
+            f"non-square pixels (aspect {info.video.sar:.3f}) aren't supported; "
+            "convert the video to square pixels first"
+        )
     keep = segments(cl)
     fps = info.video.fps if info.video else None
     if fps:
@@ -103,7 +109,7 @@ def filter_graph(p: Plan) -> str:
     for i, (s, e) in enumerate(p.segments):
         fade = min(FADE, (e - s) / 4)
         if p.video:
-            parts.append(f"[0:v]trim=start={_n(s)}:end={_n(e)},setpts=PTS-STARTPTS[v{i}]")
+            parts.append(f"[0:v]trim=start={_n(s)}:end={_n(e)},setpts=PTS-STARTPTS,setsar=1[v{i}]")
             labels.append(f"[v{i}]")
         # apad: where the source has no sound (its audio stops before its video), fill with
         # silence so every segment's audio is exactly as long as its video
@@ -157,8 +163,7 @@ def piece_command(src: Path, c: Plan, graph_file: Path, out: Path) -> list[str]:
         "-/filter_complex", str(graph_file),
     ]  # fmt: skip
     if c.video:
-        args += ["-map", "[outv]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]
-        args += ["-pix_fmt", "yuv420p"]
+        args += ["-map", "[outv]", *encode.VIDEO]
     return [*args, "-map", "[outa]", "-c:a", "pcm_s16le", str(out.resolve())]
 
 
@@ -330,9 +335,8 @@ def run(
         intro = None
         if title is not None:
             intro = Path(tmp) / "card.mkv"
-            fmt = cards.Format(
-                info.video.width, info.video.height, p.fps, info.audio.rate, info.audio.channels
-            )
+            v, a = info.video, info.audio
+            fmt = cards.Format(v.width, v.height, p.fps, a.rate, a.channels, v.color)
             made = cards.render_card(title, intro, fmt, subtitle)
             card = {"title": title.strip(), "subtitle": subtitle.strip(), **made}
         checked = render(src, out, p, timeout, intro)

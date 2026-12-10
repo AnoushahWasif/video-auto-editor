@@ -43,6 +43,9 @@ class VideoInfo:
     width: int
     height: int
     fps: float | None
+    sar: float | None = None  # sample (pixel) aspect ratio; None when the file doesn't say
+    # ffmpeg's numbers for colour range, matrix, primaries and transfer; 0 or 2 is "not said"
+    color: tuple[int, int, int, int] = (0, 2, 2, 2)
 
 
 @dataclass(frozen=True)
@@ -115,9 +118,14 @@ def probe(path: str | Path, caps: Caps = DEFAULT_CAPS) -> MediaInfo:
                     f"{path.name}: {v.width}x{v.height} is over the "
                     f"{caps.max_width}x{caps.max_height} cap"
                 )
-            rate = vs.average_rate
+            rate, sar = vs.average_rate, vs.sample_aspect_ratio
             video = VideoInfo(
-                codec=v.name, width=v.width, height=v.height, fps=float(rate) if rate else None
+                codec=v.name,
+                width=v.width,
+                height=v.height,
+                fps=float(rate) if rate else None,
+                sar=float(sar) if sar else None,
+                color=(v.color_range, v.colorspace, v.color_primaries, v.color_trc),
             )
 
         return MediaInfo(

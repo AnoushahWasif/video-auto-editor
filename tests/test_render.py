@@ -19,7 +19,7 @@ FPS = 10
 # the only words a filter graph may contain: filter and option names, stream labels
 GRAPH_WORDS = {"trim", "atrim", "setpts", "asetpts", "afade", "concat", "PTS", "STARTPTS"}
 GRAPH_WORDS |= {"start", "end", "t", "in", "out", "d", "st", "n", "v", "a", "outv", "outa"}
-GRAPH_WORDS |= {"apad", "whole_dur"}
+GRAPH_WORDS |= {"apad", "whole_dur", "setsar"}
 
 
 def cut_list(src, cuts, reviewed=True, duration=None):
@@ -323,9 +323,13 @@ def stand_in_card(out, fmt):
     """A card made by the same conversion as a real one, from a test pattern (no HyperFrames)."""
     raw = out.with_name("raw.mp4")
     pattern = "testsrc2=size=320x240:rate=30:duration=3"
+    # tagged BT.709, limited range, like HyperFrames' own output
     subprocess.run(
-        [render.ffmpeg(), "-v", "error", "-y", "-f", "lavfi", "-i", pattern, str(raw)], check=True
-    )
+        [render.ffmpeg(), "-v", "error", "-y", "-f", "lavfi", "-i", pattern,
+         "-vf", "scale=out_color_matrix=bt709:out_range=tv", "-colorspace", "bt709",
+         "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", str(raw)],
+        check=True,
+    )  # fmt: skip
     subprocess.run(cards.convert_command(raw, out, fmt), check=True, capture_output=True)
     raw.unlink()
     return {"hyperframes": "stand-in", "chrome": "none", "gsap": "none", "seconds": 0.0}
@@ -384,3 +388,71 @@ def test_bad_title_is_refused_before_anything_is_written(tmp_path, clip):
     with pytest.raises(CardError, match="control characters"):
         render.run(clip, cl_path, title="Intro\x1b[2J")
     assert sorted(p.name for p in tmp_path.iterdir()) == ["talk.cutlist.json", "talk.mp4"]
+
+
+def h264(path):
+    with av.open(str(path)) as f:
+        cc = f.streams.video[0].codec_context
+        return cc.name, cc.profile, cc.format.name, cc.width, cc.height, bytes(cc.extradata)
+
+
+def tagged_clip(path, size, tags):
+    """A 2 s clip with a test pattern and a tone, its colour tags set by ffmpeg options."""
+    subprocess.run(
+        [render.ffmpeg(), "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=10:d=2",
+         "-f", "lavfi", "-i", "sine=d=2", *tags, "-pix_fmt", "yuv420p", "-shortest", str(path)],
+        check=True,
+    )  # fmt: skip
+    return path
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "untagged",
+        "untagged-ntsc",
+        "bt709",
+        "full-range",  # phones often record full range
+        "untagged-hd",
+    ],
+)
+def test_card_and_chunks_have_the_same_h264_headers(tmp_path, source):
+    # joined by stream copy, so the card's headers stand in for the chunks' too
+    samples = signal([("tone", 1.0), ("silence", 1.0)])
+    if source == "untagged":
+        src = write_clip(tmp_path / "talk.mp4", samples, video=(64, 48, FPS))
+    elif source == "untagged-ntsc":
+        src = write_clip(tmp_path / "talk.mp4", samples, video=(64, 48, Fraction(30000, 1001)))
+    elif source == "bt709":
+        tags = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
+        src = tagged_clip(tmp_path / "talk.mp4", "64x48", [*tags, "-color_range", "tv"])
+    elif source == "full-range":
+        src = tagged_clip(tmp_path / "talk.mp4", "64x48", ["-color_range", "pc"])
+    else:
+        src = tagged_clip(tmp_path / "talk.mp4", "1280x720", [])
+    info = probe(src)
+    p = render.plan(cut_list(src, [(1.0, 1.5)]), info)
+    v, a = info.video, info.audio
+    stand_in_card(
+        tmp_path / "card.mkv", cards.Format(v.width, v.height, p.fps, a.rate, a.channels, v.color)
+    )
+
+    graph = tmp_path / "g.txt"
+    chunk = render.chunks(p)[0]
+    graph.write_text(render.filter_graph(chunk), encoding="utf-8")
+    args = render.piece_command(src, chunk, graph, tmp_path / "chunk.mkv")
+    subprocess.run(args, check=True, capture_output=True)
+    assert h264(tmp_path / "card.mkv") == h264(tmp_path / "chunk.mkv")
+
+
+def test_non_square_pixels_are_refused(tmp_path):
+    src = tmp_path / "dv.mp4"
+    subprocess.run(
+        [render.ffmpeg(), "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=10:d=2",
+         "-f", "lavfi", "-i", "sine=d=2", "-vf", "setsar=4/3", "-shortest", str(src)],
+        check=True,
+    )  # fmt: skip
+    info = probe(src)
+    assert info.video.sar == pytest.approx(4 / 3)
+    with pytest.raises(RenderError, match="non-square pixels"):
+        render.plan(cut_list(src, [(0.5, 1.0)]), info)

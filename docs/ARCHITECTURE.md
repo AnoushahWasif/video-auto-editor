@@ -102,6 +102,7 @@ The inputs are untrusted: a video file can be malformed on purpose, and the tran
    - Each segment's audio is padded with silence to its exact length (`apad`). A source whose audio stops 0.94 s before its video otherwise gives an edit whose sound runs short of its picture.
    - Segments are rendered in chunks of 20 (input seeking, lossless PCM audio), then joined with the video copied and the audio encoded once. One filter graph for every segment sends each frame through every trim: 423 segments took 709 s that way, and 60 s in chunks.
    - After rendering, the audio and video stream lengths must match the plan within a frame plus 50 ms, or the render is refused and nothing is written. Fewer frames than the length needs is a warning only, because a phone's variable frame rate looks the same.
+   - A title card joins the chunks by stream copy, so the joined file uses the card's H.264 headers for everything after it. Every piece is encoded with one shared set of x264 settings (`encode.py`) and marked as square pixels. The card's pixels are converted to the colour matrix a player will assume for the source, and it gets the source's colour tags. A test compares the card's and a chunk's headers byte for byte for SD, HD, NTSC, BT.709-tagged and full-range sources. Before that test existed, the card said "square pixels, BT.709" while the chunks of an untagged source said neither. Sources with non-square pixels are refused.
 
 ## Plan (about 10 days)
 
