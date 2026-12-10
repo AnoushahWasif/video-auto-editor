@@ -21,6 +21,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 
 import imageio_ffmpeg
@@ -172,10 +173,12 @@ def _layout(channels: int) -> str:
 def convert_command(raw: Path, out: Path, fmt: Format) -> list[str]:
     """The card at the edit's size and frame rate, with a silent track in its audio format."""
     w, h = int(fmt.width), int(fmt.height)
+    # as an exact fraction: 29.970030 frames a second drifts against a 30000/1001 source
+    fps = Fraction(float(fmt.fps)).limit_denominator(1001)
     video = (
         f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
         f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x11151a,"
-        f"fps={float(fmt.fps):.6f},format=yuv420p"
+        f"fps={fps.numerator}/{fps.denominator},format=yuv420p"
     )
     silence = f"anullsrc=r={int(fmt.rate)}:cl={_layout(fmt.channels)}"
     pcm = out.suffix.lower() in {".mkv", ".wav"}
