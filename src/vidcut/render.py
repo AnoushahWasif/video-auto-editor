@@ -5,19 +5,29 @@ a time limit. Nothing from the cut list reaches ffmpeg as text: the filter graph
 numbers this module computes, formatted here.
 """
 
+import functools
+import json
 import os
 import subprocess
+import tempfile
+import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import imageio_ffmpeg
 
+from vidcut import __version__, cutlist, isolate
+from vidcut.audio import PROBE_TIMEOUT
 from vidcut.cutlist import CutList, CutListError, matches, segments
-from vidcut.probe import FORMATS, MediaInfo
+from vidcut.probe import FORMATS, MediaInfo, open_media, probe
+from vidcut.work import file_hash
 
+CHUNK = 20  # segments per ffmpeg run; see chunks()
 FADE = 0.01  # seconds of fade at each join; long enough to stop a click, too short to hear
 MAX_SEGMENTS = 2000
 OUTPUTS = {".mp4", ".mov", ".mkv", ".m4a", ".wav"}
+SYNC_SLACK = 0.05  # seconds allowed on top of one video frame (encoder padding at the ends)
 
 
 class RenderError(RuntimeError):
@@ -28,6 +38,8 @@ class RenderError(RuntimeError):
 class Plan:
     segments: tuple[tuple[float, float], ...]
     video: bool
+    fps: float | None = None
+    offset: float = 0.0  # where a chunk starts in the source
 
     @property
     def duration(self) -> float:
@@ -36,6 +48,12 @@ class Plan:
 
 def ffmpeg() -> str:
     return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+@functools.cache
+def ffmpeg_version() -> str:
+    done = subprocess.run([ffmpeg(), "-version"], capture_output=True, text=True, timeout=30)
+    return (done.stdout.splitlines() or ["unknown"])[0]
 
 
 def check(cl: CutList, sha256: str) -> None:
@@ -53,10 +71,10 @@ def snap(t: float, fps: float) -> float:
 def plan(cl: CutList, info: MediaInfo) -> Plan:
     """Kept segments, snapped to whole video frames.
 
-    Video can only be cut on a frame and audio can be cut on any sample. Cutting both at the
-    same unsnapped time makes each segment's audio a few ms longer or shorter than its video,
-    and over dozens of joins that adds up to visible drift. Snapping both to frames keeps them
-    equal.
+    Video can only be cut on a frame and audio can be cut on any sample. Cut both at an
+    unsnapped time and each segment's picture starts up to a frame away from its sound; ffmpeg's
+    concat then holds a frame to cover the gap, which shows as a stutter at the join. Snapping
+    both to frames cuts them at the same instant.
     """
     if abs(cl.source.duration - info.duration) > 0.5:
         raise CutListError(
@@ -72,7 +90,7 @@ def plan(cl: CutList, info: MediaInfo) -> Plan:
         raise CutListError("the cut list cuts everything; nothing left to render")
     if len(keep) > MAX_SEGMENTS:
         raise CutListError(f"{len(keep)} segments; more than {MAX_SEGMENTS} is too many joins")
-    return Plan(tuple(keep), info.video is not None)
+    return Plan(tuple(keep), info.video is not None, fps)
 
 
 def _n(x: float) -> str:
@@ -86,8 +104,11 @@ def filter_graph(p: Plan) -> str:
         if p.video:
             parts.append(f"[0:v]trim=start={_n(s)}:end={_n(e)},setpts=PTS-STARTPTS[v{i}]")
             labels.append(f"[v{i}]")
+        # apad: where the source has no sound (its audio stops before its video), fill with
+        # silence so every segment's audio is exactly as long as its video
         parts.append(
             f"[0:a]atrim=start={_n(s)}:end={_n(e)},asetpts=PTS-STARTPTS,"
+            f"apad=whole_dur={_n(e - s)},"
             f"afade=t=in:d={_n(fade)},afade=t=out:st={_n(e - s - fade)}:d={_n(fade)}[a{i}]"
         )
         labels.append(f"[a{i}]")
@@ -97,46 +118,211 @@ def filter_graph(p: Plan) -> str:
     return ";\n".join(parts)
 
 
-def command(src: Path, out: Path, p: Plan, graph_file: Path) -> list[str]:
+def check_output(out: Path, p: Plan) -> None:
     ext = out.suffix.lower()
     if ext not in OUTPUTS:
         raise RenderError(f"{out.name}: output must be one of {sorted(OUTPUTS)}")
     if p.video and ext in {".m4a", ".wav"}:
         raise RenderError(f"{out.name}: the source has video; write .mp4, .mov or .mkv")
+
+
+def chunks(p: Plan, size: int | None = None) -> list[Plan]:
+    """Groups of up to CHUNK segments, with times relative to the group's first segment.
+
+    Every segment in a graph sees every decoded frame, so one graph for all segments costs
+    segments x length: 423 segments of a 3.5 minute 720p video took 709 s, 58 took 37 s.
+    In groups, each frame only reaches its own group's segments.
+    """
+    size = size or CHUNK
+    groups = [p.segments[i : i + size] for i in range(0, len(p.segments), size)]
+    return [
+        Plan(tuple((s - g[0][0], e - g[0][0]) for s, e in g), p.video, p.fps, offset=g[0][0])
+        for g in groups
+    ]
+
+
+def _head() -> list[str]:
+    return [ffmpeg(), "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
+
+
+def piece_command(src: Path, c: Plan, graph_file: Path, out: Path) -> list[str]:
+    """One chunk: seek to its start, trim and join its segments, lossless audio."""
+    span = c.segments[-1][1]
     args = [
-        ffmpeg(), "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+        *_head(),
         # the same allow-lists as probing: plain files, known containers, no playlists
         "-protocol_whitelist", "file", "-format_whitelist", FORMATS,
-        "-i", str(src.resolve()),
+        "-ss", _n(c.offset), "-t", _n(span), "-i", str(src.resolve()),
         "-/filter_complex", str(graph_file),
     ]  # fmt: skip
-    if p.video:
+    if c.video:
         args += ["-map", "[outv]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]
         args += ["-pix_fmt", "yuv420p"]
-    args += ["-map", "[outa]"]
+    return [*args, "-map", "[outa]", "-c:a", "pcm_s16le", str(out.resolve())]
+
+
+def join_command(list_file: Path, out: Path, p: Plan) -> list[str]:
+    """All chunks into the output: video copied as is, audio encoded once."""
+    ext = out.suffix.lower()
+    args = [
+        *_head(),
+        # the list is written by render() and names only its own chunk files
+        "-protocol_whitelist", "file", "-f", "concat", "-safe", "1", "-i", str(list_file),
+    ]  # fmt: skip
+    if p.video:
+        args += ["-map", "0:v", "-c:v", "copy"]
+    args += ["-map", "0:a"]
     args += ["-c:a", "pcm_s16le"] if ext == ".wav" else ["-c:a", "aac", "-b:a", "192k"]
     if ext in {".mp4", ".mov", ".m4a"}:
         args += ["-movflags", "+faststart"]
     return [*args, str(out.resolve())]
 
 
-def render(src: Path, out: Path, p: Plan, timeout: float | None = None) -> None:
-    """Write the joined segments to out. Writes a .part file first and renames it when done."""
-    part = out.with_name(f"{out.stem}.part{out.suffix}")
-    graph_file = out.with_name(f"{out.stem}.filter.txt")
-    graph_file.write_text(filter_graph(p), encoding="utf-8")
-    limit = timeout if timeout is not None else 120 + 4 * p.duration
+def measure(path: Path) -> dict[str, float]:
+    """Seconds of the first audio and video stream, and the video frame count.
+
+    Read from packet times; nothing is decoded.
+    """
+    found: dict[str, float] = {}
+    with open_media(path) as f:
+        kinds = {s.index: s.type for s in (*f.streams.audio[:1], *f.streams.video[:1])}
+        for packet in f.demux():
+            kind = kinds.get(packet.stream.index)
+            if kind is None or packet.pts is None:
+                continue
+            end = float((packet.pts + (packet.duration or 0)) * packet.time_base)
+            found[kind] = max(found.get(kind, 0.0), end)
+            if kind == "video":
+                found["frames"] = found.get("frames", 0) + 1
+    return found
+
+
+def sync(path: Path, p: Plan) -> dict:
+    """Compare the rendered streams with each other and with the plan.
+
+    Lengths alone don't show a cut between frames: concat holds a frame to cover it and the
+    lengths still match. A steady frame rate does show it, as fewer frames than the length needs.
+    That is only a warning: a phone's variable frame rate gives the same count without any fault.
+    """
+    found = measure(path)
+    audio, video = found.get("audio"), found.get("video")
+    allowed = (1 / p.fps if p.fps else 0) + SYNC_SLACK
+    problems, warnings = [], []
+    frames = int(found["frames"]) if "frames" in found else None
+    if p.fps and frames is not None:
+        needed = round(p.duration * p.fps)
+        if abs(frames - needed) > 1:
+            warnings.append(f"{frames} video frames where {needed} fit: some held or skipped")
+    if audio is None:
+        problems.append("no audio in the output")
+    elif abs(audio - p.duration) > allowed:
+        problems.append(f"audio is {audio:.3f} s, the plan is {p.duration:.3f} s")
+    if p.video:
+        if video is None:
+            problems.append("no video in the output")
+        elif audio is not None and abs(video - audio) > allowed:
+            problems.append(f"video is {video:.3f} s, audio is {audio:.3f} s")
+    return {
+        "planned": round(p.duration, 3),
+        "audio": None if audio is None else round(audio, 3),
+        "video": None if video is None else round(video, 3),
+        "frames": frames,
+        "allowed": round(allowed, 3),
+        "problems": problems,
+        "warnings": warnings,
+    }
+
+
+def _ffmpeg(args: list[str], deadline: float, limit: float) -> None:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise RenderError(f"ffmpeg gave up after {limit:.0f} s")
     try:
-        done = subprocess.run(
-            command(src, part, p, graph_file), capture_output=True, text=True, timeout=limit
-        )
+        done = subprocess.run(args, capture_output=True, text=True, timeout=left)
     except subprocess.TimeoutExpired as e:
-        part.unlink(missing_ok=True)
         raise RenderError(f"ffmpeg gave up after {limit:.0f} s") from e
-    finally:
-        graph_file.unlink(missing_ok=True)
     if done.returncode != 0:
-        part.unlink(missing_ok=True)
         last = (done.stderr.strip().splitlines() or ["no message"])[-1]
         raise RenderError(f"ffmpeg failed (exit {done.returncode}): {last[:300]}")
-    os.replace(part, out)
+
+
+def render(src: Path, out: Path, p: Plan, timeout: float | None = None) -> dict:
+    """Write the joined segments to out and return the sync check.
+
+    Chunks and the joined file go into a temporary folder next to out; out appears only once
+    ffmpeg has finished and the audio and video lengths check out.
+    """
+    check_output(out, p)
+    limit = timeout if timeout is not None else 120 + 4 * p.duration
+    deadline = time.monotonic() + limit
+    with tempfile.TemporaryDirectory(
+        dir=out.parent, prefix=f".{out.stem}-", ignore_cleanup_errors=True
+    ) as tmp:
+        folder = Path(tmp)
+        names = []
+        for k, c in enumerate(chunks(p)):
+            graph_file = folder / f"{k:05d}.txt"
+            graph_file.write_text(filter_graph(c), encoding="utf-8")
+            names.append(f"{k:05d}.mkv")
+            _ffmpeg(piece_command(src, c, graph_file, folder / names[-1]), deadline, limit)
+        list_file = folder / "join.txt"
+        list_file.write_text("".join(f"file '{n}'\n" for n in names), encoding="utf-8")
+        joined = folder / f"joined{out.suffix}"
+        _ffmpeg(join_command(list_file, joined, p), deadline, limit)
+
+        checked = sync(joined, p)
+        if checked["problems"]:
+            raise RenderError("out of sync: " + "; ".join(checked["problems"]))
+        os.replace(joined, out)
+    return checked
+
+
+def default_output(src: Path, p: Plan) -> Path:
+    ext = src.suffix.lower()
+    if p.video:
+        ext = ext if ext in {".mp4", ".mov", ".mkv"} else ".mp4"
+    else:
+        ext = ext if ext in {".wav", ".m4a"} else ".m4a"
+    return src.with_name(f"{src.stem}.edited{ext}")
+
+
+def run(
+    src: Path,
+    cut_list: Path,
+    out: Path | None = None,
+    force: bool = False,
+    timeout: float | None = None,
+) -> dict:
+    """Check, plan, render and sync-check, then write a render log next to the output."""
+    started = time.monotonic()
+    cl = cutlist.load(cut_list)
+    sha = file_hash(src)
+    check(cl, sha)
+    info = isolate.run(probe, src, timeout=PROBE_TIMEOUT)
+    p = plan(cl, info)
+    out = out or default_output(src, p)
+    if out.resolve() in {src.resolve(), cut_list.resolve()}:
+        raise RenderError(f"{out.name}: won't write over the source or the cut list")
+    if out.exists() and not force:
+        raise RenderError(f"{out} already exists; use --force to replace it")
+
+    checked = render(src, out, p, timeout)
+    log = {
+        "vidcut": __version__,
+        "ffmpeg": ffmpeg_version(),
+        "finished": datetime.now(UTC).isoformat(timespec="seconds"),
+        "seconds": round(time.monotonic() - started, 1),
+        "source": {"name": src.name, "sha256": sha, "duration": info.duration},
+        "cut_list": {
+            "name": cut_list.name,
+            "sha256": file_hash(cut_list),
+            "cuts": sum(1 for c in cl.cuts if c.action == "cut"),
+            "kept_for_review": sum(1 for c in cl.cuts if c.action == "keep"),
+        },
+        "segments": len(p.segments),
+        "output": {"name": out.name, "sha256": file_hash(out)},
+        "sync": checked,
+    }
+    log_path = out.with_name(f"{out.name}.render.json")
+    log_path.write_text(json.dumps(log, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return log
