@@ -166,3 +166,43 @@ def load(path: Path) -> CutList:
     except (OSError, UnicodeDecodeError) as e:
         raise CutListError(f"{path}: cannot read ({e})") from e
     return loads(text)
+
+
+MIN_PIECE = 0.1  # seconds; shorter kept slivers or cuts aren't worth a join
+
+
+def segments(cl: CutList, min_piece: float = MIN_PIECE) -> list[tuple[float, float]]:
+    """The (start, end) stretches of the source to keep, in order."""
+    cuts = sorted((c.start, c.end) for c in cl.cuts if c.action == "cut")
+    merged: list[list[float]] = []
+    for start, end in cuts:
+        if end - start < min_piece:
+            continue
+        # touching, overlapping, or leaving only a sliver between them: one cut
+        if merged and start - merged[-1][1] < min_piece:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+
+    keep, at = [], 0.0
+    for start, end in merged:
+        if start - at >= min_piece:
+            keep.append((at, start))
+        at = end
+    if cl.source.duration - at >= min_piece:
+        keep.append((at, cl.source.duration))
+    return keep
+
+
+def summary(cl: CutList) -> dict:
+    keep = segments(cl)
+    kept = sum(e - s for s, e in keep)
+    return {
+        "duration": cl.source.duration,
+        "kept": round(kept, 3),
+        "cut": round(cl.source.duration - kept, 3),
+        "joins": max(len(keep) - 1, 0),
+        "left_for_review": sum(
+            1 for c in cl.cuts if c.kind == "filler-review" and c.action == "keep"
+        ),
+    }
