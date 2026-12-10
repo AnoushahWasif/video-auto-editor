@@ -2,7 +2,7 @@
 
 Turns a long talking-head recording into an edited cut: a Whisper transcript, silences and filler words removed, chapters and short clips suggested by a model, and a review step before anything is rendered.
 
-**Status:** day 4 of about 10. The [architecture](docs/ARCHITECTURE.md) is agreed; so far a file can be checked, its audio decoded, transcribed with word timings, and silences and filler words found. Nothing edits video yet.
+**Status:** day 5 of about 10. The [architecture](docs/ARCHITECTURE.md) is agreed; so far a file can be checked, its audio decoded, transcribed with word timings, silences and filler words found, and written to a cut list you can edit. Nothing edits video yet.
 
 ## Quick start
 
@@ -13,6 +13,7 @@ uv run vidcut probe talk.mp4      # streams, duration, and whether it's within t
 uv run vidcut models get small    # 484 MB, pinned revision, checked by SHA-256
 uv run vidcut transcribe talk.mp4 # timed transcript, cached under work/
 uv run vidcut detect talk.mp4     # silences and fillers it would cut, with reasons
+uv run vidcut plan talk.mp4       # writes talk.cutlist.json to review and edit
 ```
 
 No system ffmpeg is needed: PyAV brings its own FFmpeg libraries.
