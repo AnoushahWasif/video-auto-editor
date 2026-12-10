@@ -3,6 +3,7 @@
 Everything here proposes ranges with a reason; nothing is cut until a person has reviewed it.
 """
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -116,3 +117,19 @@ def outside_words(
             if e - s >= shortest
         ]
     return out
+
+
+FILLERS = {"um", "umm", "uh", "uhm", "uhh", "er", "erm", "ah", "hmm", "mm", "mhm"}
+
+
+def is_filler(text: str) -> bool:
+    return re.sub(r"[^a-z]", "", text.lower()) in FILLERS
+
+
+def fillers(words: Iterable[Word]) -> list[Range]:
+    """Filler words as cut ranges, at the times the transcript gives them."""
+    return [
+        Range(w.start, w.end, "filler", f'"{w.text.strip()}" (confidence {w.probability:.2f})')
+        for w in words
+        if is_filler(w.text) and w.end > w.start
+    ]

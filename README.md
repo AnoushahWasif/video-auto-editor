@@ -16,6 +16,17 @@ uv run vidcut transcribe talk.mp4 # timed transcript, cached under work/
 
 No system ffmpeg is needed: PyAV brings its own FFmpeg libraries.
 
+## Filler words
+
+4 minutes of the same synthetic speech with 28 "um" and "uh" put inside sentences; SSML bookmarks give each one's true start and end (`uv run python bench/fillers.py`). Cutting exactly where the transcript says the filler is:
+
+| Model | Found | Cuts on a real filler | Cut edges late by (median) | Other speech clipped (median) |
+|---|---|---|---|---|
+| base | 9 of 28 | 9 of 9 | 150 to 165 ms | 160 ms, every cut |
+| small | 27 of 28 | 27 of 27 | 165 to 220 ms | 160 ms, every cut |
+
+`small` hears nearly every filler, but its word times run about 0.2 s late, so every cut would leave part of the "um" in and clip the next word. Transcript times alone aren't good enough to cut on; the next step uses the audio to find the edges. A synthetic voice says "um" cleanly, so real recordings will be harder.
+
 ## Transcription speed
 
 4.7 minutes of speech, faster-whisper int8 on CPU (12 logical cores, 16 GB RAM, Windows 11), from `uv run python bench/speed.py`:
