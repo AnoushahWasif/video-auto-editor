@@ -23,7 +23,7 @@ No system ffmpeg is needed: PyAV brings its own FFmpeg libraries for reading, an
 
 ## Rendering
 
-`render` refuses a cut list that isn't marked reviewed, or that was made for a different file. Cuts are snapped to video frames, each join gets a 10 ms audio fade, and afterwards the audio and video lengths of the output are checked against the plan before the file is kept.
+`render` refuses a cut list that isn't marked reviewed, or that was made for a different file. Cuts are snapped to video frames, each join gets a 10 ms audio fade, and afterwards the audio and video lengths of the output are checked against the plan before the file is kept. Video with non-square pixels (some old DV and broadcast formats) is refused for now.
 
 The 3.5 minute test recording with a synthetic 720p, 30 fps picture added, on the same laptop as below:
 
