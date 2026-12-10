@@ -2,7 +2,7 @@
 
 Turns a long talking-head recording into an edited cut: a Whisper transcript, silences and filler words removed, chapters and short clips suggested by a model, and a review step before anything is rendered.
 
-**Status:** day 3 of about 10. The [architecture](docs/ARCHITECTURE.md) is agreed; so far a file can be checked, its audio decoded, and transcribed with word timings. Nothing edits video yet.
+**Status:** day 4 of about 10. The [architecture](docs/ARCHITECTURE.md) is agreed; so far a file can be checked, its audio decoded, transcribed with word timings, and silences and filler words found. Nothing edits video yet.
 
 ## Quick start
 
@@ -18,14 +18,20 @@ No system ffmpeg is needed: PyAV brings its own FFmpeg libraries.
 
 ## Filler words
 
-4 minutes of the same synthetic speech with 28 "um" and "uh" put inside sentences; SSML bookmarks give each one's true start and end (`uv run python bench/fillers.py`). Cutting exactly where the transcript says the filler is:
+Synthetic speech with "um" and "uh" put inside sentences; SSML bookmarks give each filler's true start and end (`uv run python bench/fillers.py --split dev|test`). The edge settings were picked on the dev recording; the test recording (different seed) was scored once afterwards. Model `small`:
 
-| Model | Found | Cuts on a real filler | Cut edges late by (median) | Other speech clipped (median) |
+| | dev: at transcript times | dev: at audio edges | test: at transcript times | test: at audio edges |
 |---|---|---|---|---|
-| base | 9 of 28 | 9 of 9 | 150 to 165 ms | 160 ms, every cut |
-| small | 27 of 28 | 27 of 27 | 165 to 220 ms | 160 ms, every cut |
+| True fillers | 28 | 28 | 29 | 29 |
+| Cut automatically | 27 | 15 | 28 | 16 |
+| Sent to review instead | 0 | 12 | 0 | 12 |
+| Cuts clipping over 30 ms of other speech | 27 | 1 | 27 | 3 |
+| Speech clipped per cut (median) | 160 ms | 0 ms | 140 ms | 0 ms |
+| Filler left in per cut (median) | 220 ms | 90 ms | 235 ms | 50 ms |
 
-`small` hears nearly every filler, but its word times run about 0.2 s late, so every cut would leave part of the "um" in and clip the next word. Transcript times alone aren't good enough to cut on; the next step uses the audio to find the edges. A synthetic voice says "um" cleanly, so real recordings will be harder.
+Whisper hears nearly every filler, but its word times run about 0.2 s late, so cutting where the transcript says clips the next word almost every time. `vidcut` instead looks for a quiet dip in the audio just before each of Whisper's edges. When both edges have one, the filler is cut there; when the filler runs straight into a word, it's left in and marked for review, since a filler left in is better than a clipped word. `base` finds far fewer fillers (17 of 29 on test).
+
+A synthetic voice says "um" cleanly and on cue, so these are best-case numbers; real recordings come on day 9.
 
 ## Transcription speed
 
