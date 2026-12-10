@@ -13,7 +13,8 @@ from pathlib import Path
 
 import numpy as np
 
-from vidcut import audio, models
+from vidcut import audio, detect, models
+from vidcut.cutlist import CutList, Source, build
 from vidcut.probe import DEFAULT_CAPS, Caps, MediaError
 from vidcut.transcribe import Transcript, load, save, transcribe
 
@@ -65,3 +66,11 @@ def get_transcript(
     t = transcribe(get_audio(src, root, caps), model, models_root)
     save(t, path)
     return t, False
+
+
+def plan(src: Path, model: str = "small", root: Path = WORK_DIR) -> CutList:
+    """A fresh cut list for src from the cached transcript and audio."""
+    t, _ = get_transcript(src, model, root)
+    samples = get_audio(src, root)
+    source = Source(src.name, file_hash(src), t.duration)
+    return build(source, detect.find(samples, t.words))
