@@ -133,3 +133,53 @@ def fillers(words: Iterable[Word]) -> list[Range]:
         for w in words
         if is_filler(w.text) and w.end > w.start
     ]
+
+
+def _dip(db: np.ndarray, lo: float, hi: float, quiet_below: float, near: float) -> float | None:
+    """Middle of the quiet run in [lo, hi) closest to `near`, or None if nothing is quiet."""
+    first, last = max(int(lo / FRAME), 0), min(int(np.ceil(hi / FRAME)), len(db))
+    runs: list[list[int]] = []
+    for i in range(first, last):
+        if db[i] <= quiet_below:
+            if runs and runs[-1][-1] == i - 1:
+                runs[-1].append(i)
+            else:
+                runs.append([i])
+    if not runs:
+        return None
+    best = min(runs, key=lambda r: abs((r[0] + r[-1] + 1) / 2 * FRAME - near))
+    return (best[0] + best[-1] + 1) / 2 * FRAME
+
+
+def filler_edges(
+    ranges: Iterable[Range], db: np.ndarray, drop: float = 15.0, search: float = 0.25
+) -> list[Range]:
+    """Move each filler cut onto quiet dips in the audio, or mark it for review.
+
+    Whisper's word times run late (about 0.2 s on the benchmark), so each edge looks for a dip
+    at least `drop` dB below the loudest nearby frame, up to `search` seconds *before* the
+    transcript's edge, and never after it. Without a dip on both sides the filler runs straight
+    into a word; cutting there would clip it, so it stays in and is marked "filler-review".
+    """
+    out = []
+    for r in ranges:
+        lo, hi = max(int((r.start - 0.4) / FRAME), 0), int((r.end + 0.4) / FRAME)
+        window = db[lo:hi]
+        if r.kind != "filler":
+            out.append(r)
+            continue
+        if len(window) == 0:
+            out.append(Range(r.start, r.end, "filler-review", r.reason + ", no audio to check"))
+            continue
+        quiet_below = float(np.max(window)) - drop
+        start = _dip(db, r.start - search, r.start, quiet_below, r.start)
+        end = _dip(db, r.end - search, r.end, quiet_below, r.end)
+        if start is not None and end is not None and end - start >= 0.08:
+            out.append(
+                Range(round(start, 3), round(end, 3), "filler", r.reason + ", cut at quiet edges")
+            )
+        else:
+            out.append(
+                Range(r.start, r.end, "filler-review", r.reason + ", no clean edge: check by ear")
+            )
+    return out
