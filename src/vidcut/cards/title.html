@@ -1,0 +1,111 @@
+<!doctype html>
+<html
+  lang="en"
+  data-composition-variables='[
+    {"id": "title", "type": "string", "label": "Title", "default": "Title"},
+    {"id": "subtitle", "type": "string", "label": "Subtitle", "default": ""}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <!-- fetched once by vidcut and checked by SHA-256; never loaded from a CDN -->
+    <script src="gsap.min.js"></script>
+    <style>
+      /* A face declared here is one HyperFrames doesn't download from Google Fonts while
+         rendering; it maps to whatever the system has. */
+      @font-face {
+        font-family: "VidcutCard";
+        src: local("Segoe UI"), local("Helvetica Neue"), local("Arial"), local("DejaVu Sans");
+      }
+      :root {
+        --ground: #11151a;
+        --ink: #f3f1ea;
+        --muted: #a7adb4;
+        --accent: #e0a33a;
+      }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--ground);
+      }
+      #root {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        padding: 0 200px;
+        font-family: "VidcutCard";
+      }
+      #card {
+        position: absolute;
+        left: 200px;
+        right: 200px;
+        top: 50%;
+        transform: translateY(-50%);
+        display: flex;
+        flex-direction: column;
+      }
+      #bar {
+        width: 160px;
+        height: 8px;
+        background: var(--accent);
+        transform-origin: left center;
+        margin-bottom: 40px;
+      }
+      #title {
+        color: var(--ink);
+        font-size: 88px;
+        font-weight: 650;
+        line-height: 1.1;
+        letter-spacing: -0.02em;
+        overflow-wrap: anywhere;
+      }
+      #subtitle {
+        color: var(--muted);
+        font-size: 40px;
+        margin-top: 28px;
+        overflow-wrap: anywhere;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="3"
+      data-width="1920"
+      data-height="1080"
+    >
+      <div id="card" class="clip" data-start="0" data-duration="3" data-track-index="0">
+        <div id="bar"></div>
+        <h1 id="title"></h1>
+        <p id="subtitle"></p>
+      </div>
+    </div>
+    <script>
+      // Titles come from a transcript or a language model, so they are set as text and never
+      // parsed as HTML.
+      const { title, subtitle } = window.__hyperframes.getVariables();
+      document.getElementById("title").textContent = title;
+      document.getElementById("subtitle").textContent = subtitle;
+
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#bar", { scaleX: 0 }, { scaleX: 1, duration: 0.5, ease: "power3.out" }, 0)
+        .fromTo("#title", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.6, ease: "power3.out" }, 0.15)
+        .fromTo("#subtitle", { opacity: 0 }, { opacity: 1, duration: 0.5 }, 0.45)
+        .to(["#bar", "#title", "#subtitle"], { opacity: 0, duration: 0.4 }, 2.6);
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

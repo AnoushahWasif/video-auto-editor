@@ -1,4 +1,4 @@
-.PHONY: install lint format test
+.PHONY: install lint format test test-cards
 
 install:
 	uv sync
@@ -13,3 +13,7 @@ format:
 
 test:
 	uv run pytest
+
+# renders real title cards with HyperFrames: needs Node and ffprobe, about a minute per card
+test-cards:
+	VIDCUT_CARD_TESTS=1 uv run pytest tests/test_cards.py
