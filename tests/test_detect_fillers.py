@@ -93,3 +93,17 @@ def test_filler_past_the_audio_goes_to_review():
     [r] = detect.filler_edges([late(5.0, 5.2)], db_frames(3.0, []))
     assert r.kind == "filler-review"
     assert r.reason.endswith("no audio to check")
+
+
+def test_find_puts_silences_and_fillers_in_time_order():
+    from clips import signal
+
+    x = signal([("tone", 1.0), ("silence", 1.5), ("tone", 1.0), ("silence", 1.0), ("tone", 1.0)])
+    words = [
+        Word(0.0, 0.9, " Hello", 0.9),
+        Word(2.9, 3.1, " um", 0.5),  # mid-tone: no dips within 0.25 s, so review
+        Word(3.1, 3.4, " there", 0.9),
+    ]
+    found = detect.find(x, words)
+    assert [r.kind for r in found] == ["silence", "filler-review", "silence"]
+    assert found == sorted(found, key=lambda r: r.start)

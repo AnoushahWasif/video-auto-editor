@@ -12,6 +12,7 @@ make lint test
 uv run vidcut probe talk.mp4      # streams, duration, and whether it's within the caps
 uv run vidcut models get small    # 484 MB, pinned revision, checked by SHA-256
 uv run vidcut transcribe talk.mp4 # timed transcript, cached under work/
+uv run vidcut detect talk.mp4     # silences and fillers it would cut, with reasons
 ```
 
 No system ffmpeg is needed: PyAV brings its own FFmpeg libraries.

@@ -4,6 +4,7 @@ import pytest
 from clips import signal, write_clip
 
 from vidcut import cli
+from vidcut.detect import Range
 from vidcut.models import ModelError
 from vidcut.transcribe import Segment, Transcript, Word
 
@@ -82,3 +83,24 @@ def test_unknown_model_name_is_rejected_by_argparse(capsys):
     with pytest.raises(SystemExit) as exc:
         cli.main(["models", "get", "huge"])
     assert exc.value.code == 2
+
+
+def test_detect_lists_ranges_and_totals(tmp_path, capsys, monkeypatch):
+    t = Transcript("small", "en", 10.0, ())
+    ranges = [
+        Range(1.0, 2.0, "silence", "1.3 s below -50 dBFS"),
+        Range(3.0, 3.2, "filler-review", '"um", no clean edge: check by ear'),
+        Range(5.0, 5.25, "filler", '"uh", cut at quiet edges'),
+    ]
+    monkeypatch.setattr(cli.work, "get_transcript", lambda path, model: (t, True))
+    monkeypatch.setattr(cli.work, "get_audio", lambda path: None)
+    monkeypatch.setattr(cli.detect, "find", lambda samples, words: ranges)
+    assert cli.main(["detect", "talk.mp4"]) == 0
+    out, err = capsys.readouterr()
+    assert out.splitlines()[0] == "silence        00:01.00 - 00:02.00  1.3 s below -50 dBFS"
+    assert len(out.splitlines()) == 3
+    assert "1.2 s of 10.0 s would be cut; 1 filler(s) left in for review" in err
+
+    assert cli.main(["detect", "--json", "talk.mp4"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert [r["kind"] for r in data] == ["silence", "filler-review", "filler"]
