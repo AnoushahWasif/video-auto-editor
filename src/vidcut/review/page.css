@@ -54,7 +54,11 @@ main {
 .in-cut.kept { color: var(--kept); text-decoration: underline dotted; }
 .gap { font-size: 13px; }
 .filler-review { background: var(--review); }
-#cuts { list-style: none; margin: 0; padding: 0; }
+#cuts, #chapters, #clips { list-style: none; margin: 0 0 20px; padding: 0; }
+.chapter { display: block; margin: 10px 0 2px; font-weight: 600; color: var(--muted); }
+.chapter.accepted { color: var(--fg); }
+.row.suggestion .title { font-weight: 600; overflow-wrap: anywhere; }
+.row.suggestion.accepted .time { color: var(--kept); }
 .row { padding: 6px 0; border-bottom: 1px solid var(--line); }
 .row label { display: flex; gap: 10px; align-items: center; cursor: pointer; }
 .row.kept .time { color: var(--kept); }
