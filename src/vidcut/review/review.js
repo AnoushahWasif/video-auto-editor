@@ -55,10 +55,10 @@ function items(words, cuts) {
 }
 
 // The cut list as it should be saved: only each cut's action and the reviewed flag can change.
+// Everything else (chapters, clips, anything a later format adds) is carried through as it came.
 function exported(list, actions, reviewed) {
   return {
-    format: list.format,
-    source: list.source,
+    ...list,
     reviewed,
     cuts: list.cuts.map((c) => ({ ...c, action: actions.get(c.id) })),
   };

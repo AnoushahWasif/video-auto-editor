@@ -3,7 +3,7 @@ import json
 import pytest
 
 from vidcut import cutlist
-from vidcut.cutlist import CutListError, Source
+from vidcut.cutlist import Chapter, Clip, CutListError, Source
 from vidcut.detect import Range
 
 SHA = "a" * 64
@@ -60,7 +60,8 @@ def cut0(**fields):
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (lambda d: d.update(format=2), "format"),
+        (lambda d: d.update(format=3), "format"),
+        (lambda d: d.update(format=0), "format"),
         (lambda d: d.update(format=True), "format"),
         (lambda d: d.update(extra=1), "unknown"),
         (lambda d: d.pop("reviewed"), "missing"),
@@ -127,3 +128,96 @@ def test_unreadable_file(tmp_path):
         cutlist.load(tmp_path / "c.json")
     with pytest.raises(CutListError, match="cannot read"):
         cutlist.load(tmp_path / "missing.json")
+
+
+CHAPTERS = (
+    Chapter("chapter-1", 0.0, "Why costs matter", False),
+    Chapter("chapter-2", 25.5, "ٹیسٹ کیوں ناکام ہوئے", True),
+)
+CLIPS = (Clip("clip-1", 12.0, 40.0, "Attention is the cost", "a whole point in 28 s", False),)
+
+
+@pytest.fixture
+def full(cl):
+    return cutlist.CutList(cl.source, cl.reviewed, cl.cuts, CHAPTERS, CLIPS)
+
+
+def test_chapters_and_clips_round_trip(tmp_path, full):
+    assert raw(full)["format"] == 2
+    cutlist.save(full, tmp_path / "c.json")
+    assert cutlist.load(tmp_path / "c.json") == full
+
+
+def test_format_1_still_loads_with_no_chapters_or_clips(cl):
+    data = raw(cl)
+    data.update(format=1)
+    del data["chapters"], data["clips"]
+    old = cutlist.loads(json.dumps(data))
+    assert old == cl and old.chapters == () and old.clips == ()
+    data["chapters"] = []  # format 1 never had them
+    with pytest.raises(CutListError, match="unknown"):
+        cutlist.loads(json.dumps(data))
+
+
+def test_format_2_needs_both_lists(full):
+    for key in ("chapters", "clips"):
+        data = raw(full)
+        del data[key]
+        with pytest.raises(CutListError, match="missing"):
+            cutlist.loads(json.dumps(data))
+
+
+def chapter(i, **fields):
+    return lambda d: d["chapters"][i].update(fields)
+
+
+def clip0(**fields):
+    return lambda d: d["clips"][0].update(fields)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (chapter(0, start=-0.1), "not inside"),
+        (chapter(1, start=60.0), "not inside"),
+        (chapter(1, start=0.0), "in order"),
+        (lambda d: d["chapters"].reverse(), "in order"),
+        (chapter(0, title=""), "empty"),
+        (chapter(0, title="   "), "empty"),
+        (chapter(0, title=" padded"), "spaces"),
+        (chapter(0, title="x" * 121), "too long"),
+        (chapter(0, title="line\nbreak"), "control"),
+        (chapter(0, title="esc\x1b[31m"), "control"),
+        (chapter(0, title="c1\x9b31m"), "control"),
+        (chapter(0, title=["Why"]), "not text"),
+        (chapter(0, accepted="yes"), "true or false"),
+        (chapter(0, accepted=1), "true or false"),
+        (chapter(0, id="clip-1"), "repeated"),  # ids are unique across the whole file
+        (chapter(0, id="silence-1"), "repeated"),
+        (chapter(0, end=5.0), "unknown"),
+        (lambda d: d.update(chapters={}), "list"),
+        (clip0(start=41.0), "not inside"),
+        (clip0(end=60.5), "not inside"),
+        (clip0(title="<b>ok</b>" * 20), "too long"),
+        (clip0(reason="a\tb"), "control"),
+        (clip0(accepted=None), "true or false"),
+        (clip0(command="rm"), "unknown"),
+        (lambda d: d["clips"].append(42), "object"),
+    ],
+)
+def test_tampered_chapters_and_clips_are_refused(full, change, message):
+    with pytest.raises(CutListError, match=message):
+        cutlist.loads(edit(full, change))
+
+
+def test_markup_in_a_title_is_kept_as_text(full):
+    data = raw(full)
+    data["chapters"][0]["title"] = "</script><img src=x onerror=alert(1)>"
+    assert cutlist.loads(json.dumps(data)).chapters[0].title.startswith("</script>")
+
+
+@pytest.mark.parametrize(("key", "limit"), [("chapters", "MAX_CHAPTERS"), ("clips", "MAX_CLIPS")])
+def test_too_many_chapters_or_clips(full, monkeypatch, key, limit):
+    monkeypatch.setattr(cutlist, limit, 0)
+    with pytest.raises(CutListError, match=f"{key}: more than 0"):
+        cutlist.loads(cutlist.dumps(full))
