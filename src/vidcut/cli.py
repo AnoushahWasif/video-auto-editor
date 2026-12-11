@@ -145,7 +145,10 @@ def cmd_render(args: argparse.Namespace) -> int:
     src = Path(args.file)
     cl_path = Path(args.cutlist) if args.cutlist else src.with_name(src.stem + ".cutlist.json")
     out = Path(args.output) if args.output else None
-    log = render.run(src, cl_path, out, force=args.force, title=args.title, subtitle=args.subtitle)
+    words = work.get_transcript(src, args.model)[0].words if args.srt else None
+    log = render.run(
+        src, cl_path, out, force=args.force, title=args.title, subtitle=args.subtitle, words=words
+    )
     s = log["sync"]
     card = ", after a title card" if log["card"] else ""
     print(
@@ -154,6 +157,8 @@ def cmd_render(args: argparse.Namespace) -> int:
         f"in {log['seconds']:.0f} s\n"
         f"log {log['output']['name']}.render.json"
     )
+    if log["subtitles"]:
+        print(f"subtitles {log['subtitles']['name']} ({log['subtitles']['cues']} cues)")
     for w in s["warnings"]:
         print(f"vidcut: warning: {w}", file=sys.stderr)
     return 0
@@ -218,6 +223,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--force", action="store_true", help="replace an existing output")
     r.add_argument("--title", help="put a 3 s title card in front (HyperFrames, needs Node)")
     r.add_argument("--subtitle", default="", help="smaller line under the title")
+    r.add_argument("--srt", action="store_true", help="also write subtitles timed to the edit")
+    r.add_argument("--model", default="small", choices=list(models.MODELS),
+                   help="transcript to take subtitles from")  # fmt: skip
     r.set_defaults(run=cmd_render)
 
     args = parser.parse_args(argv)
