@@ -279,3 +279,67 @@ def test_output_in_a_missing_folder_is_one_line(tmp_path, capsys, reviewed, word
     err = capsys.readouterr().err
     assert err == f"vidcut: {out.parent}: no such folder\n"
     assert sorted(p.name for p in tmp_path.iterdir()) == before and words == []
+
+
+@pytest.fixture
+def model(monkeypatch):
+    t = Transcript("small", "en", 2.0, (
+        Segment(0.0, 1.0, " Welcome to the talk.", (Word(0.1, 0.5, " Welcome", 0.9),
+                                                  Word(0.5, 0.9, " talk.", 0.9))),
+    ))  # fmt: skip
+    monkeypatch.setattr(cli.work, "get_transcript", lambda src, model: (t, True))
+    prompts = []
+
+    def ask(prompt, name):
+        prompts.append((prompt, name))
+        return json.dumps({
+            "chapters": [{"line": 0, "title": "Welcome"}],
+            "clips": [{"first": 0, "last": 0, "title": "Too short", "reason": "r"}],
+        })  # fmt: skip
+
+    monkeypatch.setattr(cli.llm, "ask", ask)
+    return prompts
+
+
+def test_suggest_writes_chapters_into_the_cut_list(tmp_path, capsys, reviewed, model):
+    from vidcut import cutlist as cl_mod
+
+    src, _ = reviewed
+    assert cli.main(["suggest", str(src), "--llm", "qwen3:4b"]) == 0
+    out, err = capsys.readouterr()
+    assert "1 chapter(s) and 0 clip(s) suggested by qwen3:4b" in out
+    assert "none accepted yet" in out and "vidcut review talk.mp4" in out
+    assert err.startswith("vidcut: dropped clip 0: 0.8 s long")
+    saved = cl_mod.load(tmp_path / "talk.cutlist.json")
+    assert [(c.title, c.start, c.accepted) for c in saved.chapters] == [("Welcome", 0.1, False)]
+    assert saved.reviewed is False and len(saved.cuts) == 1
+    ((prompt, name),) = model
+    assert name == "qwen3:4b" and "Welcome to the talk." in prompt
+
+
+def test_suggest_wont_replace_accepted_chapters_before_asking(tmp_path, capsys, reviewed, model):
+    from dataclasses import replace
+
+    from vidcut import cutlist as cl_mod
+    from vidcut.cutlist import Chapter
+
+    src, cl = reviewed
+    path = tmp_path / "talk.cutlist.json"
+    cl_mod.save(replace(cl, chapters=(Chapter("chapter-1", 0.0, "Mine", True),)), path)
+    before = path.read_bytes()
+    assert cli.main(["suggest", str(src)]) == 2
+    assert "use --force" in capsys.readouterr().err
+    assert path.read_bytes() == before and model == []
+    assert cli.main(["suggest", str(src), "--force"]) == 0
+
+
+def test_suggest_refuses_a_remote_ollama_in_one_line(tmp_path, capsys, reviewed, monkeypatch):
+    src, _ = reviewed
+    t = Transcript("small", "en", 2.0, (Segment(0, 1, " hi", (Word(0.1, 0.4, " hi", 0.9),)),))
+    monkeypatch.setattr(cli.work, "get_transcript", lambda src, model: (t, True))
+    monkeypatch.setenv("OLLAMA_HOST", "ollama.example.com:11434")
+    before = (tmp_path / "talk.cutlist.json").read_bytes()
+    assert cli.main(["suggest", str(src)]) == 2
+    err = capsys.readouterr().err
+    assert "only talks to Ollama on this machine" in err and err.count("\n") == 1
+    assert (tmp_path / "talk.cutlist.json").read_bytes() == before
