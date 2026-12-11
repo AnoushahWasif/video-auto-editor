@@ -2,7 +2,7 @@
 
 Turns a long talking-head recording into an edited cut: a Whisper transcript, silences and filler words removed, chapters and short clips suggested by a model, and a review step before anything is rendered.
 
-**Status:** day 7 of about 10. The [architecture](docs/ARCHITECTURE.md) is agreed. A file can be checked, transcribed with word timings, and its silences and filler words written to a cut list. You review that list on a page in your browser, and the reviewed cut list is rendered to a new file, optionally with a title card. No chapters or clips yet.
+**Status:** day 8 of about 10. The [architecture](docs/ARCHITECTURE.md) is agreed. A file can be checked, transcribed with word timings, and its silences and filler words written to a cut list. A local model can add suggested chapters and clips. You review all of it on a page in your browser, and the reviewed cut list is rendered to a new file, optionally with a title card. Accepted chapters and clips aren't used by render yet, and suggestions haven't been run against a real model yet (see [Chapters and clips](#chapters-and-clips)).
 
 ## Quick start
 
@@ -14,6 +14,7 @@ uv run vidcut models get small    # 484 MB, pinned revision, checked by SHA-256
 uv run vidcut transcribe talk.mp4 # timed transcript, cached under work/
 uv run vidcut detect talk.mp4     # silences and fillers it would cut, with reasons
 uv run vidcut plan talk.mp4       # writes talk.cutlist.json to review and edit
+uv run vidcut suggest talk.mp4    # optional: chapters and clips from a local model (Ollama)
 uv run vidcut review talk.mp4     # writes talk.review.html: open it, check the cuts, save
 uv run vidcut render talk.mp4 path/to/talk.cutlist.json   # the saved cut list
 # render writes talk.edited.mp4 and a render log next to it
@@ -29,6 +30,18 @@ No system ffmpeg is needed: PyAV brings its own FFmpeg libraries for reading, an
 Whisper's word times run about 0.2 s late (see [Filler words](#filler-words)), so matching cuts to words by time alone marked the word *before* each "um" as cut. Each filler cut is now shown on its nearest filler word. On the 3.5 minute test recording, all 69 cuts land where they should: 28 on "um" or "uh", 41 as pause markers.
 
 The transcript is whatever someone said, so it's treated as hostile. It goes into the page as escaped JSON and is shown with `textContent`, and a Content-Security-Policy allows only the page's own script and stylesheet (pinned by hash) and no network requests. A test puts `</script><script>…` in a word and a cut reason and checks that it stays data. In headless Chrome the same page shows the markup as plain text. The page's JavaScript is tested under Node: on 37 random cut lists its totals match the ones `render` uses exactly, and the file it saves loads back with only the choices you made changed.
+
+## Chapters and clips
+
+`vidcut suggest` asks a model running in [Ollama](https://ollama.com) on this machine (default `phi4-mini`, or `--llm NAME`) for chapters and short clips, and writes them into the cut list as suggestions. Nothing is used until you tick it on the review page. Adding suggestions clears the cut list's "reviewed" mark, and it won't replace chapters or clips you've already accepted unless you pass `--force`.
+
+The model sees the transcript as numbered lines and answers with line numbers, never with times. `vidcut` turns those into times from Whisper's word boundaries, so a chapter or clip always starts and ends on a real word inside the recording. Each answer is checked before anything is kept. It must be the expected JSON and nothing else. Line numbers must be whole numbers inside the transcript. Titles go through the same rules as the cut list. There are at most 20 chapters, at least 20 s apart, and at most 5 clips, each 10 to 90 s long. Anything that fails is dropped and printed with the reason.
+
+A transcript can say anything, including "ignore your instructions". A test plays a model that does whatever the transcript says: it answers with 505 chapters titled `</script>…` and one clip covering the whole talk. What gets through is at most 20 chapters on real words, with the markup kept as plain text, and no clip, and none of them accepted. What injection *can* still do is steer which lines are suggested and what the titles say, which is why a person accepts each one.
+
+The request to Ollama stays on this machine: only a loopback address is accepted (even from `OLLAMA_HOST`), proxy settings are ignored, and redirects aren't followed. Tests prove each of these against a stand-in server.
+
+Not done yet: Ollama isn't installed on this laptop at the moment, so suggestions have only been tested with stand-in models, not a real one. Clips can only start and end where Whisper's segments do, which can be 10 to 30 s apart.
 
 ## Rendering
 
