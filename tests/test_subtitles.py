@@ -40,7 +40,7 @@ def test_cut_words_are_left_out_and_kept_ones_moved():
     ws = words((2.6, 3.0, " We"), (3.0, 3.24, " keep"), (3.24, 3.56, " um"), (3.6, 3.9, " every"),
                (6.0, 6.3, " uh"), (10.2, 10.6, " audit."))  # fmt: skip
     t = Timeline(((0.0, 3.05), (3.35, 8.0), (10.0, 30.0)))
-    placed = subtitles.place(ws, cl, t)
+    placed = subtitles.place(ws, cl, t, lead=0)
     assert [w for _, _, w in placed] == ["We", "keep", "every", "uh", "audit."]
     keep = placed[1]
     # Whisper put "keep" across the filler cut; it stays, ending where the cut starts
@@ -53,10 +53,10 @@ def test_a_kept_word_wholly_inside_a_cut_by_its_times_still_shows():
     cl = CutList(SOURCE, True, (Cut("silence-1", 5.0, 7.0, "silence", "", "cut"),))
     t = Timeline(((0.0, 5.0), (7.0, 30.0)))
     # "so" belongs to the silence cut by its middle, so it's cut along with it
-    assert subtitles.place(words((5.5, 5.8, " so")), cl, t) == []
+    assert subtitles.place(words((5.5, 5.8, " so")), cl, t, lead=0) == []
     # a filler-review word left in but timed inside a silence cut by Whisper's lag
     cl2 = CutList(SOURCE, True, (Cut("silence-1", 5.0, 7.0, "silence", "", "keep"),))
-    ((s, e, w),) = subtitles.place(words((5.5, 5.8, " so")), cl2, Timeline(((0.0, 30.0),)))
+    ((s, e, w),) = subtitles.place(words((5.5, 5.8, " so")), cl2, Timeline(((0.0, 30.0),)), lead=0)
     assert (s, e, w) == (5.5, 5.8, "so")
 
 
@@ -126,4 +126,16 @@ def test_write_is_atomic(tmp_path):
     cl = CutList(SOURCE, True, ())
     n = subtitles.write(tmp_path / "a.srt", words((1, 1.4, " Hello.")), cl, ((0.0, 30.0),), 3.0)
     assert n == 1 and [p.name for p in tmp_path.iterdir()] == ["a.srt"]
-    assert "00:00:04,000 --> 00:00:04,800" in (tmp_path / "a.srt").read_text("utf-8")
+    assert "00:00:03,850 --> 00:00:04,650" in (tmp_path / "a.srt").read_text("utf-8")
+
+
+def test_words_are_shown_earlier_to_undo_whispers_lag():
+    cl = CutList(SOURCE, True, (Cut("silence-1", 5.0, 7.0, "silence", "", "cut"),))
+    t = Timeline(((0.0, 5.0), (7.0, 30.0)))
+    ws = words((2.0, 2.4, " early"), (7.1, 7.5, " after"))
+    placed = subtitles.place(ws, cl, t)
+    assert placed[0][:2] == pytest.approx((2.0 - subtitles.LEAD, 2.4 - subtitles.LEAD))
+    # "after" moved back into the cut silence: held at the kept edge, not pulled into it
+    assert placed[1][0] == pytest.approx(5.0) and placed[1][1] == pytest.approx(
+        5.0 + (7.5 - subtitles.LEAD - 7.0)
+    )

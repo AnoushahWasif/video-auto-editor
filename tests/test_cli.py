@@ -366,7 +366,7 @@ def test_render_writes_subtitles_timed_to_the_edit(tmp_path, capsys, reviewed, s
     assert "subtitles talk.edited.srt (1 cues)" in capsys.readouterr().out
     # "gone" was said in the cut silence, so it isn't in the edit
     srt = (tmp_path / "talk.edited.srt").read_text("utf-8")
-    assert srt == "1\n00:00:00,100 --> 00:00:00,900\nHello there.\n\n"
+    assert srt == "1\n00:00:00,000 --> 00:00:00,800\nHello there.\n\n"
     log = json.loads((tmp_path / "talk.edited.mp4.render.json").read_text())
     assert log["subtitles"] == {"name": "talk.edited.srt", "cues": 1, "offset": 0.0}
 
@@ -385,7 +385,7 @@ def test_subtitles_start_after_a_title_card(tmp_path, capsys, reviewed, spoken, 
                         lambda title, out, fmt, subtitle="": stand_in_card(out, fmt))  # fmt: skip
     assert cli.main(["render", str(src), "--srt", "--title", "Intro"]) == 0
     srt = (tmp_path / "talk.edited.srt").read_text("utf-8")
-    assert srt.startswith("1\n00:00:03,100 --> 00:00:03,900\n")
+    assert srt.startswith("1\n00:00:03,000 --> 00:00:03,800\n")
 
 
 def test_an_existing_srt_is_refused_before_rendering(tmp_path, capsys, reviewed, spoken):
