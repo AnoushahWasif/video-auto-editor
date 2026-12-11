@@ -7,7 +7,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from vidcut import __version__, cutlist, detect, isolate, models, render, work
+from vidcut import __version__, cutlist, detect, isolate, models, render, review, work
 from vidcut.audio import PROBE_TIMEOUT
 from vidcut.cards import CardError
 from vidcut.cutlist import CutListError
@@ -104,6 +104,20 @@ def cmd_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_review(args: argparse.Namespace) -> int:
+    src = Path(args.file)
+    cl_path = Path(args.cutlist) if args.cutlist else src.with_name(src.stem + ".cutlist.json")
+    out = Path(args.output) if args.output else None
+    page, cl = review.run(src, cl_path, out, args.model)
+    s = cutlist.summary(cl)
+    print(
+        f"wrote {page}\n"
+        f"{len(cl.cuts)} cuts, {s['left_for_review']} filler(s) left for review. Open it in a "
+        f"browser, switch cuts on or off, tick 'reviewed' and save the cut list."
+    )
+    return 0
+
+
 def cmd_render(args: argparse.Namespace) -> int:
     src = Path(args.file)
     cl_path = Path(args.cutlist) if args.cutlist else src.with_name(src.stem + ".cutlist.json")
@@ -155,6 +169,13 @@ def main(argv: list[str] | None = None) -> int:
     pl.add_argument("-o", "--output", help="cut list path (default: next to the video)")
     pl.add_argument("--force", action="store_true", help="replace an existing cut list")
     pl.set_defaults(run=cmd_plan)
+
+    rv = commands.add_parser("review", help="write an HTML page to review the cut list in")
+    rv.add_argument("file")
+    rv.add_argument("cutlist", nargs="?", help="cut list path (default: next to the video)")
+    rv.add_argument("-o", "--output", help="page path (default: NAME.review.html next to it)")
+    rv.add_argument("--model", default="small", choices=list(models.MODELS))
+    rv.set_defaults(run=cmd_review)
 
     r = commands.add_parser("render", help="render a reviewed cut list to a new file")
     r.add_argument("file")
