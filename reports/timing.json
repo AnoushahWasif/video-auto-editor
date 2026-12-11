@@ -1,0 +1,49 @@
+{
+  "speech": "Windows voice (Microsoft Zira), speed-benchmark sentences",
+  "truth": "SSML bookmark before every word; sound = first loud 10 ms frame after it",
+  "lag": "Whisper word start minus true start, positive = late",
+  "seed": 31,
+  "audio_seconds": 193.5,
+  "results": [
+    {
+      "model": "base",
+      "script_words": 391,
+      "heard_words": 390,
+      "paired": 385,
+      "start_vs_bookmark": {
+        "words": 353,
+        "median_ms": 195,
+        "p10_ms": 120,
+        "p90_ms": 334,
+        "late_over_100ms": 0.958
+      },
+      "start_vs_sound": {
+        "words": 132,
+        "median_ms": 150,
+        "p10_ms": 90,
+        "p90_ms": 298,
+        "late_over_100ms": 0.871
+      }
+    },
+    {
+      "model": "small",
+      "script_words": 391,
+      "heard_words": 390,
+      "paired": 388,
+      "start_vs_bookmark": {
+        "words": 356,
+        "median_ms": 213,
+        "p10_ms": 135,
+        "p90_ms": 340,
+        "late_over_100ms": 0.983
+      },
+      "start_vs_sound": {
+        "words": 132,
+        "median_ms": 170,
+        "p10_ms": 110,
+        "p90_ms": 310,
+        "late_over_100ms": 0.917
+      }
+    }
+  ]
+}
