@@ -321,6 +321,8 @@ def run(
     info = isolate.run(probe, src, timeout=PROBE_TIMEOUT)
     p = plan(cl, info)
     out = out or default_output(src, p)
+    if not out.parent.is_dir():
+        raise RenderError(f"{out.parent}: no such folder")
     if out.resolve() in {src.resolve(), cut_list.resolve()}:
         raise RenderError(f"{out.name}: won't write over the source or the cut list")
     if out.exists() and not force:

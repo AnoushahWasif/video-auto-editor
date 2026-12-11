@@ -122,6 +122,8 @@ def run(
     force: bool = False,
 ) -> tuple[Path, CutList]:
     out = out or default_output(src)
+    if not out.parent.is_dir():
+        raise CutListError(f"{out.parent}: no such folder")
     if out.resolve() in (src.resolve(), cl_path.resolve()):
         raise CutListError(f"{out}: would overwrite the video or the cut list")
     if out.exists() and not force and not ours(out):
