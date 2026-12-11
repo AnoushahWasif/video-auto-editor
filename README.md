@@ -2,7 +2,7 @@
 
 Turns a long talking-head recording into an edited cut: a Whisper transcript, silences and filler words removed, chapters and short clips suggested by a model, and a review step before anything is rendered.
 
-**Status:** day 6 of about 10. The [architecture](docs/ARCHITECTURE.md) is agreed; a file can be checked, transcribed with word timings, its silences and filler words written to a cut list you edit, and the reviewed cut list rendered to a new file, optionally with a title card. No review page, chapters or clips yet.
+**Status:** day 7 of about 10. The [architecture](docs/ARCHITECTURE.md) is agreed. A file can be checked, transcribed with word timings, and its silences and filler words written to a cut list. You review that list on a page in your browser, and the reviewed cut list is rendered to a new file, optionally with a title card. No chapters or clips yet.
 
 ## Quick start
 
@@ -14,12 +14,21 @@ uv run vidcut models get small    # 484 MB, pinned revision, checked by SHA-256
 uv run vidcut transcribe talk.mp4 # timed transcript, cached under work/
 uv run vidcut detect talk.mp4     # silences and fillers it would cut, with reasons
 uv run vidcut plan talk.mp4       # writes talk.cutlist.json to review and edit
-# check the cuts, set "reviewed": true, then:
-uv run vidcut render talk.mp4     # writes talk.edited.mp4 and a render log next to it
+uv run vidcut review talk.mp4     # writes talk.review.html: open it, check the cuts, save
+uv run vidcut render talk.mp4 path/to/talk.cutlist.json   # the saved cut list
+# render writes talk.edited.mp4 and a render log next to it
 uv run vidcut render talk.mp4 --title "Why the tests failed"   # with a 3 s title card first
 ```
 
 No system ffmpeg is needed: PyAV brings its own FFmpeg libraries for reading, and the `imageio-ffmpeg` wheel brings an `ffmpeg` program for rendering. That program is a GPL build; vidcut runs it as a separate process and doesn't ship it.
+
+## Reviewing
+
+`vidcut review` writes one HTML file next to the video. It runs from disk in any browser, with no server and no network. The transcript shows every proposed cut in place: struck-through words, `[1.3 s silence]` markers, and highlighted fillers that detection wasn't sure about. Clicking a cut, or its box in the list beside the transcript, switches it between cut and keep, and the totals update as you go. Tick "reviewed" and Save. Chrome and Edge open a save dialog; other browsers download the file, and you pass its path to `render`. The page can only change each cut's cut/keep choice and the reviewed flag, not the cut times. It can't play the recording yet either, so "check by ear" still means opening the video at the time shown, and adding or moving a cut means editing the JSON by hand.
+
+Whisper's word times run about 0.2 s late (see [Filler words](#filler-words)), so matching cuts to words by time alone marked the word *before* each "um" as cut. Each filler cut is now shown on its nearest filler word. On the 3.5 minute test recording, all 69 cuts land where they should: 28 on "um" or "uh", 41 as pause markers.
+
+The transcript is whatever someone said, so it's treated as hostile. It goes into the page as escaped JSON and is shown with `textContent`, and a Content-Security-Policy allows only the page's own script and stylesheet (pinned by hash) and no network requests. A test puts `</script><script>…` in a word and a cut reason and checks that it stays data. In headless Chrome the same page shows the markup as plain text. The page's JavaScript is tested under Node: on 37 random cut lists its totals match the ones `render` uses exactly, and the file it saves loads back with only the choices you made changed.
 
 ## Rendering
 
