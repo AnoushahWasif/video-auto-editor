@@ -8,6 +8,7 @@ page's own script and style run (pinned by hash) and blocks every network reques
 """
 
 import base64
+import bisect
 import hashlib
 import html
 import json
@@ -15,9 +16,9 @@ import os
 import re
 from pathlib import Path
 
-from vidcut import cutlist, work
-from vidcut.cutlist import CutList, CutListError
-from vidcut.transcribe import Transcript
+from vidcut import cutlist, detect, work
+from vidcut.cutlist import Cut, CutList, CutListError
+from vidcut.transcribe import Transcript, Word
 
 TEMPLATE_DIR = Path(__file__).with_name("review")
 
@@ -33,13 +34,49 @@ def _data(obj: object) -> str:
     return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
 
 
+FILLER_KINDS = {"filler", "filler-review"}
+NEAR = 0.6  # seconds between a filler cut's middle and the filler word's middle
+
+
+def owners(words: list[Word], cuts: tuple[Cut, ...]) -> list[str | None]:
+    """The id of the cut each word is shown under, or None.
+
+    Whisper's word times run about 0.2 s late, and detection moves each filler cut onto the
+    quiet edges it hears in the audio. Matched by time alone, a filler cut lands on the word
+    before the "um". So a filler cut takes the nearest filler word, and any other cut takes the
+    words whose middle it holds.
+    """
+    out: list[str | None] = [None] * len(words)
+    mids = [(w.start + w.end) / 2 for w in words]
+    for c in cuts:
+        if c.kind not in FILLER_KINDS:
+            continue
+        middle = (c.start + c.end) / 2
+        lo, hi = bisect.bisect_left(mids, middle - NEAR), bisect.bisect_right(mids, middle + NEAR)
+        free = [i for i in range(lo, hi) if out[i] is None and detect.is_filler(words[i].text)]
+        if free:
+            out[min(free, key=lambda i: abs(mids[i] - middle))] = c.id
+
+    rest = sorted((c for c in cuts if c.kind not in FILLER_KINDS), key=lambda c: (c.start, c.end))
+    starts = [c.start for c in rest]
+    for i, m in enumerate(mids):
+        j = bisect.bisect_right(starts, m) - 1
+        if out[i] is None and j >= 0 and m < rest[j].end:
+            out[i] = rest[j].id
+    return out
+
+
 def page(cl: CutList, transcript: Transcript | None, save_as: str) -> str:
     template = (TEMPLATE_DIR / "page.html").read_text("utf-8")
     style = (TEMPLATE_DIR / "page.css").read_text("utf-8")
     script = (TEMPLATE_DIR / "review.js").read_text("utf-8")
     words = []
     if transcript:
-        words = [[round(w.start, 3), round(w.end, 3), w.text.strip()] for w in transcript.words]
+        ws = transcript.words
+        words = [
+            [round(w.start, 3), round(w.end, 3), w.text.strip(), cut]
+            for w, cut in zip(ws, owners(ws, cl.cuts), strict=True)
+        ]
     data = {
         "cutlist": json.loads(cutlist.dumps(cl)),
         "words": words,

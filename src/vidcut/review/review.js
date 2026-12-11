@@ -35,33 +35,21 @@ function summary(cuts, duration, minPiece) {
   };
 }
 
-// The cut whose range holds time t: the last one starting at or before t. Detection never
-// makes overlapping cuts; in a hand-edited list that has them, a word inside two cuts is
-// shown under the later one.
-function owner(sorted, t) {
-  let lo = 0;
-  let hi = sorted.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (sorted[mid].start <= t) lo = mid + 1;
-    else hi = mid;
-  }
-  const c = sorted[lo - 1];
-  return c && t < c.end ? c : null;
-}
-
-// Transcript words and cuts in time order. A word belongs to the cut that holds its middle;
-// a cut with no words in it (a silence, usually) gets a marker of its own.
+// Transcript words and cuts in time order. Python decides which cut each word is shown under
+// (review.owners); a cut with no words (a silence, usually) gets a marker of its own.
 function items(words, cuts) {
-  const sorted = [...cuts].sort((a, b) => a.start - b.start || a.end - b.end);
-  const out = words.map(([start, end, text]) => ({
+  const byId = new Map(cuts.map((c) => [c.id, c]));
+  const out = words.map(([start, , text, id]) => ({
     gap: false,
     text,
     start,
-    cut: owner(sorted, (start + end) / 2),
+    cut: (id && byId.get(id)) || null,
   }));
   const used = new Set(out.filter((w) => w.cut).map((w) => w.cut.id));
-  const gaps = sorted.filter((c) => !used.has(c.id)).map((c) => ({ gap: true, start: c.start, cut: c }));
+  const gaps = [...cuts]
+    .sort((a, b) => a.start - b.start || a.end - b.end)
+    .filter((c) => !used.has(c.id))
+    .map((c) => ({ gap: true, start: c.start, cut: c }));
   // sort is stable, so a marker comes before a word that starts at the same time
   return [...gaps, ...out].sort((a, b) => a.start - b.start);
 }

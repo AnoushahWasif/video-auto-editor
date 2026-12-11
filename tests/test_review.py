@@ -6,7 +6,7 @@ import re
 import pytest
 
 from vidcut import cutlist, review, work
-from vidcut.cutlist import CutListError, Source
+from vidcut.cutlist import Cut, CutListError, Source
 from vidcut.detect import Range
 from vidcut.transcribe import Segment, Transcript, Word
 
@@ -40,7 +40,7 @@ def test_untrusted_text_stays_inside_the_data_block(cl):
     assert page.count("<script") == 2 and page.count("</script>") == 2
     assert "alert(1)" not in page.replace(blocks(page, "script")[0], "")
     data = json.loads(blocks(page, "script")[0])
-    assert data["words"][0] == [20.0, 20.2, HOSTILE]
+    assert data["words"][0] == [20.0, 20.2, HOSTILE, None]
     assert data["cutlist"]["cuts"][1]["reason"] == HOSTILE
     assert "<title>Review: talk &lt;b&gt;1&lt;/b&gt;.mp4</title>" in page
 
@@ -97,7 +97,7 @@ def test_run_writes_the_page_next_to_the_video(files):
     out, cl = review.run(src, path)
     assert out == src.with_name("talk.review.html")
     assert len(cl.cuts) == 2
-    assert json.loads(blocks(out.read_text("utf-8"), "script")[0])["words"] == [[1, 2, "hi"]]
+    assert json.loads(blocks(out.read_text("utf-8"), "script")[0])["words"] == [[1, 2, "hi", None]]
     assert sorted(p.name for p in src.parent.iterdir()) == [
         "talk.cutlist.json", "talk.mp4", "talk.review.html"
     ]  # fmt: skip
@@ -118,3 +118,33 @@ def test_run_refuses_to_overwrite_its_inputs(files, target):
     with pytest.raises(CutListError, match="overwrite"):
         review.run(src, path, src if target == "src" else path)
     assert (src.read_bytes(), path.read_bytes()) == before
+
+
+def words(*spec: tuple[float, float, str]) -> list[Word]:
+    return [Word(s, e, t, 0.9) for s, e, t in spec]
+
+
+def test_a_filler_cut_is_shown_on_the_filler_not_the_word_whisper_puts_there():
+    # from the 3.5 minute test recording: Whisper's times run late, so "keep" covers most of
+    # the cut that detection placed on the "um"
+    ws = words((40.74, 41.0, " We"), (41.0, 41.24, " keep"), (41.24, 41.56, " um"),
+               (41.56, 41.82, " every"))  # fmt: skip
+    cut = Cut("filler-2", 41.07, 41.34, "filler", '"um"', "cut")
+    assert review.owners(ws, (cut,)) == [None, None, "filler-2", None]
+
+
+def test_each_filler_cut_takes_its_own_filler_word():
+    ws = words((1.0, 1.2, "uh,"), (1.3, 1.5, "Um"), (5.0, 5.2, "so"))
+    cuts = (
+        Cut("filler-1", 0.95, 1.15, "filler", "", "cut"),
+        Cut("filler-review-1", 1.25, 1.45, "filler-review", "", "keep"),
+        Cut("filler-2", 4.9, 5.1, "filler", "", "cut"),  # no filler word near: a marker instead
+    )
+    assert review.owners(ws, cuts) == ["filler-1", "filler-review-1", None]
+
+
+def test_other_cuts_hold_the_words_whose_middle_they_cover():
+    ws = words((0.0, 0.4, "a"), (0.9, 1.3, "b"), (1.6, 2.4, "c"), (3.0, 3.2, "d"))
+    cuts = (Cut("silence-1", 1.0, 2.1, "silence", "", "cut"),)
+    assert review.owners(ws, cuts) == [None, "silence-1", "silence-1", None]
+    assert review.owners([], cuts) == [] and review.owners(ws, ()) == [None] * 4
