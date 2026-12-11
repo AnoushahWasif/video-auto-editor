@@ -218,3 +218,39 @@ def test_bad_title_is_one_line_and_exit_2(tmp_path, capsys, reviewed):
     assert cli.main(["render", str(src), "--title", "x" * 500]) == 2
     err = capsys.readouterr().err
     assert err.startswith("vidcut: title: longer than 120") and err.count("\n") == 1
+
+
+@pytest.fixture
+def words(monkeypatch):
+    t = Transcript("small", "en", 2.0, (Segment(0, 1, "hello", (Word(0.1, 0.6, "hello", 0.9),)),))
+    calls = []
+    monkeypatch.setattr(cli.review.work, "get_transcript",
+                        lambda src, model, root: calls.append(model) or (t, True))  # fmt: skip
+    return calls
+
+
+def test_review_writes_the_page_next_to_the_video(tmp_path, capsys, reviewed, words):
+    src, _ = reviewed
+    assert cli.main(["review", str(src), "--model", "base"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(f"wrote {tmp_path / 'talk.review.html'}")
+    assert "1 cuts, 0 filler(s) left for review" in out
+    assert "hello" in (tmp_path / "talk.review.html").read_text("utf-8")
+    assert words == ["base"]
+
+
+def test_review_of_a_cut_list_for_another_file_is_one_line(tmp_path, capsys, reviewed, words):
+    src, _ = reviewed
+    other = tmp_path / "other.mp4"
+    other.write_bytes(src.read_bytes() + b"x")
+    args = [
+        "review",
+        str(other),
+        str(tmp_path / "talk.cutlist.json"),
+        "-o",
+        str(tmp_path / "p.html"),
+    ]
+    assert cli.main(args) == 2
+    err = capsys.readouterr().err
+    assert "made for a different file" in err and err.count("\n") == 1
+    assert not (tmp_path / "p.html").exists() and words == []
