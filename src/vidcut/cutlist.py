@@ -1,19 +1,25 @@
 """The cut list: every proposed cut with its reason, and whether a person has reviewed it.
 
     {
-      "format": 1,
+      "format": 2,
       "source": {"name": "talk.mp4", "sha256": "…", "duration": 3612.4},
       "reviewed": false,
       "cuts": [
         {"id": "silence-1", "start": 12.3, "end": 13.9, "kind": "silence",
          "reason": "1.9 s below -48 dBFS", "action": "cut"},
         …
-      ]
+      ],
+      "chapters": [{"id": "chapter-1", "start": 0.0, "title": "Why costs matter",
+                    "accepted": false}, …],
+      "clips": [{"id": "clip-1", "start": 41.0, "end": 75.2, "title": "Attention is the cost",
+                 "reason": "a complete point in 34 s", "accepted": false}, …]
     }
 
-Detection writes it, a person edits it (by hand or on the review page), render reads it. A cut
-list is untrusted input when it's loaded: every field is checked, unknown keys are refused, and
-nothing in it is a path or reaches ffmpeg as text.
+Detection writes the cuts and a model suggests chapters and clips; a person edits all of it (by
+hand or on the review page), render reads it. A suggestion counts only once a person has set
+`accepted`. A cut list is untrusted input when it's loaded: every field is checked, unknown keys
+are refused, and nothing in it is a path or reaches ffmpeg as text. Format 1 files (cuts only)
+still load.
 """
 
 import json
@@ -26,11 +32,15 @@ from pathlib import Path
 
 from vidcut.detect import Range
 
-FORMAT = 1
+FORMAT = 2
+READS = {1, 2}
 KINDS = {"silence", "filler", "filler-review"}
 ACTIONS = {"cut", "keep"}
 MAX_CUTS = 50_000
+MAX_CHAPTERS = 200
+MAX_CLIPS = 100
 MAX_REASON = 300
+MAX_TITLE = 120  # a chapter title can become a title card, which allows the same
 MAX_BYTES = 20 * 1024 * 1024
 ID = re.compile(r"^[a-z-]{1,20}-[0-9]{1,6}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -58,10 +68,30 @@ class Cut:
 
 
 @dataclass(frozen=True)
+class Chapter:
+    id: str
+    start: float
+    title: str
+    accepted: bool
+
+
+@dataclass(frozen=True)
+class Clip:
+    id: str
+    start: float
+    end: float
+    title: str
+    reason: str
+    accepted: bool
+
+
+@dataclass(frozen=True)
 class CutList:
     source: Source
     reviewed: bool
     cuts: tuple[Cut, ...]
+    chapters: tuple[Chapter, ...] = ()
+    clips: tuple[Clip, ...] = ()
 
 
 def build(source: Source, ranges: list[Range]) -> CutList:
@@ -113,14 +143,80 @@ def _text(value: object, where: str, limit: int) -> str:
     return value
 
 
+def _title(value: object, where: str) -> str:
+    title = _text(value, where, MAX_TITLE)
+    if not title.strip() or title != title.strip():
+        raise CutListError(f"{where}: empty, or spaces at either end")
+    if any(0x7F <= ord(c) <= 0x9F for c in title):
+        raise CutListError(f"{where}: contains control characters")
+    return title
+
+
+def _id(value: object, where: str, seen: set[str]) -> str:
+    cid = _text(value, f"{where} id", 30)
+    if not ID.match(cid) or cid in seen:
+        raise CutListError(f"{where} id: malformed or repeated")
+    seen.add(cid)
+    return cid
+
+
+def _flag(value: object, where: str) -> bool:
+    if not isinstance(value, bool):
+        raise CutListError(f"{where}: must be true or false")
+    return value
+
+
+def _rows(data: dict, key: str, limit: int) -> list:
+    if not isinstance(data[key], list):
+        raise CutListError(f"{key}: must be a list")
+    if len(data[key]) > limit:
+        raise CutListError(f"{key}: more than {limit}")
+    return data[key]
+
+
+def _chapters(rows: list, duration: float, seen: set[str]) -> tuple[Chapter, ...]:
+    out: list[Chapter] = []
+    for i, c in enumerate(rows):
+        where = f"chapter {i}"
+        c = _keys(c, {"id", "start", "title", "accepted"}, where)
+        cid = _id(c["id"], where, seen)
+        start = _number(c["start"], f"{where} start")
+        if not 0 <= start < duration:
+            raise CutListError(f"{where}: {start} is not inside 0..{duration}")
+        if out and start <= out[-1].start:
+            raise CutListError(f"{where}: chapters must be in order, one start each")
+        title = _title(c["title"], f"{where} title")
+        out.append(Chapter(cid, start, title, _flag(c["accepted"], f"{where} accepted")))
+    return tuple(out)
+
+
+def _clips(rows: list, duration: float, seen: set[str]) -> tuple[Clip, ...]:
+    out = []
+    for i, c in enumerate(rows):
+        where = f"clip {i}"
+        c = _keys(c, {"id", "start", "end", "title", "reason", "accepted"}, where)
+        cid = _id(c["id"], where, seen)
+        start, end = _number(c["start"], f"{where} start"), _number(c["end"], f"{where} end")
+        if not 0 <= start < end <= duration:
+            raise CutListError(f"{where}: {start}..{end} is not inside 0..{duration}")
+        title = _title(c["title"], f"{where} title")
+        reason = _text(c["reason"], f"{where} reason", MAX_REASON)
+        out.append(Clip(cid, start, end, title, reason, _flag(c["accepted"], f"{where} accepted")))
+    return tuple(out)
+
+
 def loads(text: str) -> CutList:
     try:
         data = json.loads(text)
     except (json.JSONDecodeError, RecursionError) as e:
         raise CutListError(f"not JSON: {e}") from e
-    data = _keys(data, {"format", "source", "reviewed", "cuts"}, "cut list")
-    if type(data["format"]) is not int or data["format"] != FORMAT:  # True == 1 in Python
-        raise CutListError(f"format: expected {FORMAT}")
+    if not isinstance(data, dict):
+        raise CutListError("cut list: must be an object")
+    version = data.get("format")
+    if type(version) is not int or version not in READS:  # True == 1 in Python
+        raise CutListError(f"format: expected one of {sorted(READS)}")
+    keys = {"format", "source", "reviewed", "cuts"}
+    data = _keys(data, keys | {"chapters", "clips"} if version >= 2 else keys, "cut list")
 
     s = _keys(data["source"], {"name", "sha256", "duration"}, "source")
     name = _text(s["name"], "source name", 255)
@@ -130,21 +226,14 @@ def loads(text: str) -> CutList:
     duration = _number(s["duration"], "source duration")
     if duration <= 0:
         raise CutListError("source duration: must be positive")
-    if not isinstance(data["reviewed"], bool):
-        raise CutListError("reviewed: must be true or false")
+    reviewed = _flag(data["reviewed"], "reviewed")
 
-    if not isinstance(data["cuts"], list):
-        raise CutListError("cuts: must be a list")
-    if len(data["cuts"]) > MAX_CUTS:
-        raise CutListError(f"cuts: more than {MAX_CUTS}")
-    cuts, seen = [], set()
-    for i, c in enumerate(data["cuts"]):
+    cuts: list[Cut] = []
+    seen: set[str] = set()
+    for i, c in enumerate(_rows(data, "cuts", MAX_CUTS)):
         where = f"cut {i}"
         c = _keys(c, {"id", "start", "end", "kind", "reason", "action"}, where)
-        cid = _text(c["id"], f"{where} id", 30)
-        if not ID.match(cid) or cid in seen:
-            raise CutListError(f"{where} id: malformed or repeated")
-        seen.add(cid)
+        cid = _id(c["id"], where, seen)
         start, end = _number(c["start"], f"{where} start"), _number(c["end"], f"{where} end")
         if not 0 <= start < end <= duration:
             raise CutListError(f"{where}: {start}..{end} is not inside 0..{duration}")
@@ -155,7 +244,12 @@ def loads(text: str) -> CutList:
         reason = _text(c["reason"], f"{where} reason", MAX_REASON)
         cuts.append(Cut(cid, start, end, c["kind"], reason, c["action"]))
 
-    return CutList(Source(name, sha, duration), data["reviewed"], tuple(cuts))
+    chapters: tuple[Chapter, ...] = ()
+    clips: tuple[Clip, ...] = ()
+    if version >= 2:
+        chapters = _chapters(_rows(data, "chapters", MAX_CHAPTERS), duration, seen)
+        clips = _clips(_rows(data, "clips", MAX_CLIPS), duration, seen)
+    return CutList(Source(name, sha, duration), reviewed, tuple(cuts), chapters, clips)
 
 
 def load(path: Path) -> CutList:
