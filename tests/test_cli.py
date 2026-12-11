@@ -263,3 +263,19 @@ def test_review_force_replaces_another_file(tmp_path, capsys, reviewed, words):
     assert cli.main(["review", str(src), "-o", str(notes)]) == 2
     assert "use --force" in capsys.readouterr().err and notes.read_text() == "mine"
     assert cli.main(["review", str(src), "-o", str(notes), "--force"]) == 0
+
+
+@pytest.mark.parametrize("command", ["review", "render"])
+def test_output_in_a_missing_folder_is_one_line(tmp_path, capsys, reviewed, words, command):
+    from dataclasses import replace
+
+    from vidcut import cutlist as cl_mod
+
+    src, cl = reviewed
+    cl_mod.save(replace(cl, reviewed=True), tmp_path / "talk.cutlist.json")
+    before = sorted(p.name for p in tmp_path.iterdir())
+    out = tmp_path / "no-such-dir" / "out.file"
+    assert cli.main([command, str(src), "-o", str(out)]) == 2
+    err = capsys.readouterr().err
+    assert err == f"vidcut: {out.parent}: no such folder\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == before and words == []
