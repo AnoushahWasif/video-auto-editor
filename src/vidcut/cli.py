@@ -108,7 +108,7 @@ def cmd_review(args: argparse.Namespace) -> int:
     src = Path(args.file)
     cl_path = Path(args.cutlist) if args.cutlist else src.with_name(src.stem + ".cutlist.json")
     out = Path(args.output) if args.output else None
-    page, cl = review.run(src, cl_path, out, args.model)
+    page, cl = review.run(src, cl_path, out, args.model, force=args.force)
     s = cutlist.summary(cl)
     print(
         f"wrote {page}\n"
@@ -175,6 +175,9 @@ def main(argv: list[str] | None = None) -> int:
     rv.add_argument("cutlist", nargs="?", help="cut list path (default: next to the video)")
     rv.add_argument("-o", "--output", help="page path (default: NAME.review.html next to it)")
     rv.add_argument("--model", default="small", choices=list(models.MODELS))
+    rv.add_argument(
+        "--force", action="store_true", help="replace an existing file at the page path"
+    )
     rv.set_defaults(run=cmd_review)
 
     r = commands.add_parser("render", help="render a reviewed cut list to a new file")

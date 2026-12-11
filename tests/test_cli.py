@@ -254,3 +254,12 @@ def test_review_of_a_cut_list_for_another_file_is_one_line(tmp_path, capsys, rev
     err = capsys.readouterr().err
     assert "made for a different file" in err and err.count("\n") == 1
     assert not (tmp_path / "p.html").exists() and words == []
+
+
+def test_review_force_replaces_another_file(tmp_path, capsys, reviewed, words):
+    src, _ = reviewed
+    notes = tmp_path / "notes.html"
+    notes.write_text("mine")
+    assert cli.main(["review", str(src), "-o", str(notes)]) == 2
+    assert "use --force" in capsys.readouterr().err and notes.read_text() == "mine"
+    assert cli.main(["review", str(src), "-o", str(notes), "--force"]) == 0
