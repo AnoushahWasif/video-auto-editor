@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{CSP}}">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<style>{{STYLE}}</style>
+</head>
+<body>
+<header>
+  <h1>Review: <span id="source"></span></h1>
+  <p id="summary"></p>
+  <label><input type="checkbox" id="reviewed"> I have reviewed these cuts</label>
+  <button type="button" id="save">Save cut list</button>
+  <span id="status" role="status"></span>
+</header>
+<main>
+  <section>
+    <h2>Transcript</h2>
+    <p class="hint">Red, struck-through words and pauses will be cut. Click one to keep it (green), click again to cut it. Highlighted words are fillers left for you to decide.</p>
+    <div id="transcript"></div>
+  </section>
+  <section>
+    <h2>Cuts</h2>
+    <p class="hint">Ticked means cut.</p>
+    <ol id="cuts"></ol>
+  </section>
+</main>
+<script type="application/json" id="data">{{DATA}}</script>
+<script>{{SCRIPT}}</script>
+</body>
+</html>
