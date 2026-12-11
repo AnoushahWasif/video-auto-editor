@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from vidcut import cutlist, review
-from vidcut.cutlist import Cut, CutList, Source
+from vidcut.cutlist import Chapter, Clip, Cut, CutList, Source
 from vidcut.transcribe import Word
 
 NODE = shutil.which("node")
@@ -40,11 +40,28 @@ def random_list(rng: random.Random, n: int) -> CutList:
         kind = rng.choice(KINDS)
         reason = rng.choice(["1.3 s below -48 dBFS", '"um", cut at quiet edges', "ünï   ✓"])
         cuts.append(Cut(f"{kind}-{i + 1}", start, end, kind, reason, rng.choice(["cut", "keep"])))
-    if n and rng.random() < 0.5:  # touching and overlapping neighbours
+    # touching and overlapping neighbours (no room for one after a cut that ends the file)
+    if n and rng.random() < 0.5 and cuts[0].end < duration:
         c = cuts[0]
         cuts.append(Cut("silence-900", c.end, min(c.end + 0.5, duration), "silence", "", "cut"))
         cuts.append(Cut("silence-901", c.start, c.end, "silence", "", "cut"))
-    return CutList(Source("talk.mp4", "b" * 64, duration), rng.random() < 0.5, tuple(cuts))
+    starts = sorted(rng.sample(range(int(duration * 10)), rng.randint(0, 6)))
+    chapters = tuple(
+        Chapter(
+            f"chapter-{i + 1}",
+            t / 10,
+            rng.choice(["Intro", "ٹیسٹ", "</script>"]),
+            rng.random() < 0.5,
+        )
+        for i, t in enumerate(starts)
+    )
+    clips = tuple(
+        Clip(f"clip-{i + 1}", 1.0, duration, "A whole point", "self-contained", rng.random() < 0.5)
+        for i in range(rng.randint(0, 2))
+    )
+    reviewed = rng.random() < 0.5
+    source = Source("talk.mp4", "b" * 64, duration)
+    return CutList(source, reviewed, tuple(cuts), chapters, clips)
 
 
 def random_words(rng: random.Random, duration: float) -> list[Word]:
