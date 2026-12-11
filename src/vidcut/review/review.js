@@ -35,9 +35,10 @@ function summary(cuts, duration, minPiece) {
   };
 }
 
-// Transcript words and cuts in time order. Python decides which cut each word is shown under
-// (review.owners); a cut with no words (a silence, usually) gets a marker of its own.
-function items(words, cuts) {
+// Transcript words, cuts and chapter starts in time order. Python decides which cut each word
+// is shown under (review.owners); a cut with no words (a silence, usually) gets a marker of
+// its own, and so does each chapter.
+function items(words, cuts, chapters = []) {
   const byId = new Map(cuts.map((c) => [c.id, c]));
   const out = words.map(([start, , text, id]) => ({
     gap: false,
@@ -50,18 +51,23 @@ function items(words, cuts) {
     .sort((a, b) => a.start - b.start || a.end - b.end)
     .filter((c) => !used.has(c.id))
     .map((c) => ({ gap: true, start: c.start, cut: c }));
-  // sort is stable, so a marker comes before a word that starts at the same time
-  return [...gaps, ...out].sort((a, b) => a.start - b.start);
+  const heads = chapters.map((c) => ({ chapter: c, start: c.start, cut: null }));
+  // sort is stable: a chapter, then a marker, then a word that starts at the same time
+  return [...heads, ...gaps, ...out].sort((a, b) => a.start - b.start);
 }
 
-// The cut list as it should be saved: only each cut's action and the reviewed flag can change.
-// Everything else (chapters, clips, anything a later format adds) is carried through as it came.
-function exported(list, actions, reviewed) {
-  return {
+// The cut list as it should be saved. Only each cut's action, each chapter's and clip's
+// accepted flag and the reviewed flag can change; everything else is carried through as it came.
+function exported(list, actions, reviewed, accepted = new Map()) {
+  const pick = (x) => ({ ...x, accepted: accepted.has(x.id) ? accepted.get(x.id) : x.accepted });
+  const out = {
     ...list,
     reviewed,
     cuts: list.cuts.map((c) => ({ ...c, action: actions.get(c.id) })),
   };
+  if (list.chapters) out.chapters = list.chapters.map(pick);
+  if (list.clips) out.clips = list.clips.map(pick);
+  return out;
 }
 
 // What to tell a person after saving. A browser never reveals where a file went, and a
@@ -83,8 +89,11 @@ function start(doc, win) {
   const data = JSON.parse(doc.getElementById("data").textContent);
   const list = data.cutlist;
   const duration = list.source.duration;
+  const chapters = list.chapters || [];
+  const clips = list.clips || [];
   const actions = new Map(list.cuts.map((c) => [c.id, c.action]));
-  const marks = new Map(list.cuts.map((c) => [c.id, []]));
+  const accepted = new Map([...chapters, ...clips].map((x) => [x.id, x.accepted]));
+  const marks = new Map([...list.cuts, ...chapters, ...clips].map((c) => [c.id, []]));
   const boxes = new Map();
   let reviewed = list.reviewed;
   let saved = true;
@@ -101,7 +110,14 @@ function start(doc, win) {
   $("source").textContent = list.source.name;
 
   const transcript = $("transcript");
-  for (const item of items(data.words, list.cuts)) {
+  for (const item of items(data.words, list.cuts, chapters)) {
+    if (item.chapter) {
+      const head = el("span", "chapter", `§ ${item.chapter.title}`);
+      head.title = `Chapter suggested at ${clock(item.chapter.start)}`;
+      marks.get(item.chapter.id).push(head);
+      transcript.append(head, " ");
+      continue;
+    }
     const text = item.gap ? `[${(item.cut.end - item.cut.start).toFixed(1)} s ${item.cut.kind}]` : item.text;
     const span = el("span", item.gap ? "gap" : "word", text);
     if (item.cut) {
@@ -128,7 +144,44 @@ function start(doc, win) {
     rows.append(row);
   }
 
+  // chapters and clips: a model's suggestions, used only once a person ticks them
+  function suggestions(target, rowsOf, empty) {
+    const box = $(target);
+    if (!rowsOf.length) box.append(el("li", "hint", empty));
+    for (const x of rowsOf) {
+      const row = el("li", "row suggestion");
+      const label = el("label");
+      const tick = el("input");
+      tick.type = "checkbox";
+      tick.dataset.pick = x.id;
+      boxes.set(x.id, tick);
+      const when = x.end === undefined ? clock(x.start) : `${clock(x.start)}-${clock(x.end)}`;
+      label.append(tick, el("span", "time", when), el("span", "title", x.title));
+      row.append(label);
+      if (x.end !== undefined) {
+        row.append(el("span", "reason", `${(x.end - x.start).toFixed(0)} s. ${x.reason}`));
+      }
+      marks.get(x.id).push(row);
+      box.append(row);
+    }
+    box.addEventListener("change", (e) => {
+      const id = e.target.dataset && e.target.dataset.pick;
+      if (!id) return;
+      accepted.set(id, e.target.checked);
+      paint(id);
+      change();
+    });
+  }
+  const none = "None suggested. Run vidcut suggest to ask the local model.";
+  suggestions("chapters", chapters, none);
+  suggestions("clips", clips, none);
+
   function paint(id) {
+    if (accepted.has(id)) {
+      for (const m of marks.get(id)) m.classList.toggle("accepted", accepted.get(id));
+      boxes.get(id).checked = accepted.get(id);
+      return;
+    }
     const on = actions.get(id) === "cut";
     for (const m of marks.get(id)) m.classList.toggle("kept", !on);
     boxes.get(id).checked = on;
@@ -137,9 +190,12 @@ function start(doc, win) {
   function totals() {
     const now = list.cuts.map((c) => ({ ...c, action: actions.get(c.id) }));
     const s = summary(now, duration, data.min_piece);
+    const yes = (xs) => xs.filter((x) => accepted.get(x.id)).length;
     $("summary").textContent =
       `Keeps ${clock(s.kept)} of ${clock(duration)} (${clock(s.cut)} cut, ${s.joins} joins). ` +
-      `${s.review} filler(s) marked for review are still kept.`;
+      `${s.review} filler(s) marked for review are still kept. ` +
+      `${yes(chapters)} of ${chapters.length} chapter(s) and ${yes(clips)} of ${clips.length} ` +
+      "clip(s) accepted.";
   }
 
   function change() {
@@ -154,7 +210,7 @@ function start(doc, win) {
     change();
   }
 
-  for (const c of list.cuts) paint(c.id);
+  for (const x of [...list.cuts, ...chapters, ...clips]) paint(x.id);
   totals();
   $("reviewed").checked = reviewed;
 
@@ -183,7 +239,7 @@ function start(doc, win) {
   }
 
   $("save").addEventListener("click", async () => {
-    const text = JSON.stringify(exported(list, actions, reviewed), null, 1) + "\n";
+    const text = JSON.stringify(exported(list, actions, reviewed, accepted), null, 1) + "\n";
     let name = data.save_as;
     let downloaded = true;
     if (win.showSaveFilePicker) {

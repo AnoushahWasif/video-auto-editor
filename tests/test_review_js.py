@@ -94,7 +94,7 @@ def results():
     cases, expected = [], []
     for cl in lists:
         words = random_words(rng, cl.source.duration)
-        flip = [c.id for c in cl.cuts if rng.random() < 0.3]
+        flip = [x.id for x in (*cl.cuts, *cl.chapters, *cl.clips) if rng.random() < 0.3]
         reviewed = rng.random() < 0.5
         owners = review.owners(words, cl.cuts)
         rows = [[w.start, w.end, w.text.strip(), o] for w, o in zip(words, owners, strict=True)]
@@ -105,11 +105,18 @@ def results():
             "flip": flip,
             "reviewed": reviewed,
         })  # fmt: skip
-        flipped = tuple(
+        cuts = tuple(
             replace(c, action={"cut": "keep", "keep": "cut"}[c.action]) if c.id in flip else c
             for c in cl.cuts
         )
-        expected.append((cl, replace(cl, reviewed=reviewed, cuts=flipped), owners))
+
+        def toggled(xs, flip=flip):
+            return tuple(replace(x, accepted=not x.accepted) if x.id in flip else x for x in xs)
+
+        want = replace(
+            cl, reviewed=reviewed, cuts=cuts, chapters=toggled(cl.chapters), clips=toggled(cl.clips)
+        )
+        expected.append((cl, want, owners))
     return list(zip(expected, run_page(cases), strict=True))
 
 
@@ -122,17 +129,24 @@ def test_page_totals_use_the_same_segments_as_render(results):
         assert got["summary"]["review"] == want["left_for_review"]
 
 
-def test_saved_cut_list_changes_only_actions_and_the_reviewed_flag(results):
-    for (_, want, _), got in results:
+def test_saved_cut_list_changes_only_the_choices_made_on_the_page(results):
+    flips = 0
+    for (cl, want, _), got in results:
         assert cutlist.loads(got["saved"]) == want
+        flips += sum(
+            a.accepted != b.accepted for a, b in zip(cl.chapters, want.chapters, strict=True)
+        )
+    assert flips > 10  # chapters really were ticked and unticked in these cases
 
 
-def test_every_cut_shows_once_in_the_transcript_in_time_order(results):
+def test_every_cut_and_chapter_shows_once_in_the_transcript_in_time_order(results):
     for (cl, _, owners), got in results:
-        gaps = [cid for gap, cid, _ in got["items"] if gap]
-        on_words = {cid for gap, cid, _ in got["items"] if not gap and cid}
+        gaps = [cid for kind, cid, _ in got["items"] if kind == "gap"]
+        on_words = {cid for kind, cid, _ in got["items"] if kind == "word" and cid}
+        heads = [cid for kind, cid, _ in got["items"] if kind == "chapter"]
         assert sorted(gaps + sorted(on_words)) == sorted(c.id for c in cl.cuts)
-        assert len(got["items"]) == len(owners) + len(gaps)
+        assert heads == [c.id for c in cl.chapters]
+        assert len(got["items"]) == len(owners) + len(gaps) + len(heads)
         starts = [s for _, _, s in got["items"]]
         assert starts == sorted(starts)
 
