@@ -21,6 +21,9 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest
+        env:
+          # the review page's script is tested under Node, which the runner image has
+          VIDCUT_REQUIRE_NODE: "1"
 
   audit:
     runs-on: ubuntu-latest
