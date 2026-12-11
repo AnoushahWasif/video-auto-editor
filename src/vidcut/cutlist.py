@@ -143,7 +143,7 @@ def _text(value: object, where: str, limit: int) -> str:
     return value
 
 
-def _title(value: object, where: str) -> str:
+def check_title(value: object, where: str) -> str:
     title = _text(value, where, MAX_TITLE)
     if not title.strip() or title != title.strip():
         raise CutListError(f"{where}: empty, or spaces at either end")
@@ -185,7 +185,7 @@ def _chapters(rows: list, duration: float, seen: set[str]) -> tuple[Chapter, ...
             raise CutListError(f"{where}: {start} is not inside 0..{duration}")
         if out and start <= out[-1].start:
             raise CutListError(f"{where}: chapters must be in order, one start each")
-        title = _title(c["title"], f"{where} title")
+        title = check_title(c["title"], f"{where} title")
         out.append(Chapter(cid, start, title, _flag(c["accepted"], f"{where} accepted")))
     return tuple(out)
 
@@ -199,7 +199,7 @@ def _clips(rows: list, duration: float, seen: set[str]) -> tuple[Clip, ...]:
         start, end = _number(c["start"], f"{where} start"), _number(c["end"], f"{where} end")
         if not 0 <= start < end <= duration:
             raise CutListError(f"{where}: {start}..{end} is not inside 0..{duration}")
-        title = _title(c["title"], f"{where} title")
+        title = check_title(c["title"], f"{where} title")
         reason = _text(c["reason"], f"{where} reason", MAX_REASON)
         out.append(Clip(cid, start, end, title, reason, _flag(c["accepted"], f"{where} accepted")))
     return tuple(out)
