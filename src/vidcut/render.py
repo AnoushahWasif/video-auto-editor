@@ -18,10 +18,11 @@ from pathlib import Path
 
 import imageio_ffmpeg
 
-from vidcut import __version__, cards, cutlist, encode, isolate
+from vidcut import __version__, cards, cutlist, encode, isolate, subtitles
 from vidcut.audio import PROBE_TIMEOUT
 from vidcut.cutlist import CutList, CutListError, matches, segments
 from vidcut.probe import FORMATS, MediaInfo, open_media, probe
+from vidcut.transcribe import Word
 from vidcut.work import file_hash
 
 CHUNK = 20  # segments per ffmpeg run; see chunks()
@@ -309,10 +310,12 @@ def run(
     timeout: float | None = None,
     title: str | None = None,
     subtitle: str = "",
+    words: list[Word] | None = None,
 ) -> dict:
     """Check, plan, render and sync-check, then write a render log next to the output.
 
-    With a title, a HyperFrames title card in the edit's format goes in front.
+    With a title, a HyperFrames title card in the edit's format goes in front. With the
+    transcript's words, an SRT file timed to the edit is written next to it.
     """
     started = time.monotonic()
     cl = cutlist.load(cut_list)
@@ -327,6 +330,9 @@ def run(
         raise RenderError(f"{out.name}: won't write over the source or the cut list")
     if out.exists() and not force:
         raise RenderError(f"{out} already exists; use --force to replace it")
+    srt_path = out.with_suffix(".srt") if words is not None else None
+    if srt_path and srt_path.exists() and not force:
+        raise RenderError(f"{srt_path} already exists; use --force to replace it")
     if title is not None and not (p.video and p.fps and info.video):
         raise RenderError("title cards need a source with video at a known frame rate")
 
@@ -342,6 +348,12 @@ def run(
             made = cards.render_card(title, intro, fmt, subtitle)
             card = {"title": title.strip(), "subtitle": subtitle.strip(), **made}
         checked = render(src, out, p, timeout, intro)
+    subs = None
+    if srt_path is not None:
+        # the card's measured length, which the sync check already used
+        offset = max(checked["planned"] - p.duration, 0.0)
+        cues = subtitles.write(srt_path, words, cl, p.segments, offset)
+        subs = {"name": srt_path.name, "cues": cues, "offset": round(offset, 3)}
     log = {
         "vidcut": __version__,
         "ffmpeg": ffmpeg_version(),
@@ -358,6 +370,7 @@ def run(
         "kept": round(p.duration, 3),
         "output": {"name": out.name, "sha256": file_hash(out)},
         "card": card,
+        "subtitles": subs,
         "sync": checked,
     }
     log_path = out.with_name(f"{out.name}.render.json")

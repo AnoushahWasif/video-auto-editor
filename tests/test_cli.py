@@ -343,3 +343,60 @@ def test_suggest_refuses_a_remote_ollama_in_one_line(tmp_path, capsys, reviewed,
     err = capsys.readouterr().err
     assert "only talks to Ollama on this machine" in err and err.count("\n") == 1
     assert (tmp_path / "talk.cutlist.json").read_bytes() == before
+
+
+@pytest.fixture
+def spoken(monkeypatch):
+    t = Transcript("small", "en", 2.0, (
+        Segment(0.0, 2.0, " Hello there.", (Word(0.1, 0.4, " Hello", 0.9),
+                                            Word(0.4, 0.7, " there.", 0.9),
+                                            Word(1.2, 1.5, " gone", 0.9))),
+    ))  # fmt: skip
+    monkeypatch.setattr(cli.work, "get_transcript", lambda src, model: (t, True))
+
+
+def test_render_writes_subtitles_timed_to_the_edit(tmp_path, capsys, reviewed, spoken):
+    from dataclasses import replace
+
+    from vidcut import cutlist as cl_mod
+
+    src, cl = reviewed
+    cl_mod.save(replace(cl, reviewed=True), tmp_path / "talk.cutlist.json")
+    assert cli.main(["render", str(src), "--srt"]) == 0
+    assert "subtitles talk.edited.srt (1 cues)" in capsys.readouterr().out
+    # "gone" was said in the cut silence, so it isn't in the edit
+    srt = (tmp_path / "talk.edited.srt").read_text("utf-8")
+    assert srt == "1\n00:00:00,100 --> 00:00:00,900\nHello there.\n\n"
+    log = json.loads((tmp_path / "talk.edited.mp4.render.json").read_text())
+    assert log["subtitles"] == {"name": "talk.edited.srt", "cues": 1, "offset": 0.0}
+
+
+def test_subtitles_start_after_a_title_card(tmp_path, capsys, reviewed, spoken, monkeypatch):
+    from dataclasses import replace
+
+    from test_render import stand_in_card
+
+    from vidcut import cutlist as cl_mod
+    from vidcut import render
+
+    src, cl = reviewed
+    cl_mod.save(replace(cl, reviewed=True), tmp_path / "talk.cutlist.json")
+    monkeypatch.setattr(render.cards, "render_card",
+                        lambda title, out, fmt, subtitle="": stand_in_card(out, fmt))  # fmt: skip
+    assert cli.main(["render", str(src), "--srt", "--title", "Intro"]) == 0
+    srt = (tmp_path / "talk.edited.srt").read_text("utf-8")
+    assert srt.startswith("1\n00:00:03,100 --> 00:00:03,900\n")
+
+
+def test_an_existing_srt_is_refused_before_rendering(tmp_path, capsys, reviewed, spoken):
+    from dataclasses import replace
+
+    from vidcut import cutlist as cl_mod
+
+    src, cl = reviewed
+    cl_mod.save(replace(cl, reviewed=True), tmp_path / "talk.cutlist.json")
+    (tmp_path / "talk.edited.srt").write_text("mine")
+    assert cli.main(["render", str(src), "--srt"]) == 2
+    assert "talk.edited.srt already exists" in capsys.readouterr().err
+    assert not (tmp_path / "talk.edited.mp4").exists()
+    assert (tmp_path / "talk.edited.srt").read_text() == "mine"
