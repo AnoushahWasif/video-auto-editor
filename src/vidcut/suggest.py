@@ -13,10 +13,10 @@ titles, every field is checked, and each suggestion arrives with accepted set to
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from vidcut import cutlist
-from vidcut.cutlist import Chapter, Clip, CutListError
+from vidcut.cutlist import Chapter, Clip, CutList, CutListError
 from vidcut.transcribe import Transcript
 
 MAX_ANSWER = 64 * 1024  # bytes; a real answer is a few KB
@@ -178,6 +178,27 @@ def parse(answer: str, ls: list[Line]) -> Suggestions:
         tuple(clips),
         tuple(dropped),
     )
+
+
+def check_replace(cl: CutList, force: bool = False) -> None:
+    """Refuse to throw away chapters or clips a person has accepted, unless forced."""
+    accepted = sum(c.accepted for c in cl.chapters) + sum(c.accepted for c in cl.clips)
+    if accepted and not force:
+        raise SuggestError(
+            f"the cut list has {accepted} accepted chapter(s) or clip(s) that new suggestions "
+            "would replace; use --force to replace them"
+        )
+
+
+def apply(cl: CutList, s: Suggestions, force: bool = False) -> CutList:
+    """The cut list with these suggestions in place of earlier ones, marked not reviewed."""
+    check_replace(cl, force)
+    new = replace(cl, reviewed=False, chapters=s.chapters, clips=s.clips)
+    # the model's numbers went through the transcript, not the cut list: check them against it
+    try:
+        return cutlist.loads(cutlist.dumps(new))
+    except CutListError as e:
+        raise SuggestError(f"suggestions don't fit this cut list: {e}") from e
 
 
 def suggest(t: Transcript, ask: Callable[[str], str]) -> Suggestions:
