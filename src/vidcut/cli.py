@@ -7,13 +7,14 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from vidcut import __version__, cutlist, detect, isolate, models, render, review, work
+from vidcut import __version__, cutlist, detect, isolate, llm, models, render, review, suggest, work
 from vidcut.audio import PROBE_TIMEOUT
 from vidcut.cards import CardError
 from vidcut.cutlist import CutListError
 from vidcut.models import ModelError
 from vidcut.probe import MediaError, MediaInfo, probe
 from vidcut.render import RenderError
+from vidcut.suggest import SuggestError
 from vidcut.transcribe import TranscriptError
 
 
@@ -104,6 +105,28 @@ def cmd_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_suggest(args: argparse.Namespace) -> int:
+    src = Path(args.file)
+    cl_path = Path(args.cutlist) if args.cutlist else src.with_name(src.stem + ".cutlist.json")
+    cl = cutlist.load(cl_path)
+    if not cutlist.matches(cl, work.file_hash(src)):
+        raise CutListError(f"{cl_path} was made for a different file than {src.name}")
+    suggest.check_replace(cl, args.force)  # before the slow part, not after
+    t, _ = work.get_transcript(src, args.model)
+    started = time.monotonic()
+    s = suggest.suggest(t, lambda p: llm.ask(p, args.llm))
+    new = suggest.apply(cl, s, force=args.force)
+    cutlist.save(new, cl_path)
+    print(
+        f"wrote {cl_path}: {len(new.chapters)} chapter(s) and {len(new.clips)} clip(s) suggested "
+        f"by {args.llm} in {time.monotonic() - started:.0f} s, none accepted yet. "
+        f"Review them with: vidcut review {src.name}"
+    )
+    for d in s.dropped:
+        print(f"vidcut: dropped {d}", file=sys.stderr)
+    return 0
+
+
 def cmd_review(args: argparse.Namespace) -> int:
     src = Path(args.file)
     cl_path = Path(args.cutlist) if args.cutlist else src.with_name(src.stem + ".cutlist.json")
@@ -170,6 +193,14 @@ def main(argv: list[str] | None = None) -> int:
     pl.add_argument("--force", action="store_true", help="replace an existing cut list")
     pl.set_defaults(run=cmd_plan)
 
+    sg = commands.add_parser("suggest", help="chapters and clips from a local model (Ollama)")
+    sg.add_argument("file")
+    sg.add_argument("cutlist", nargs="?", help="cut list path (default: next to the video)")
+    sg.add_argument("--model", default="small", choices=list(models.MODELS))
+    sg.add_argument("--llm", default=llm.DEFAULT_MODEL, help="Ollama model (default: %(default)s)")
+    sg.add_argument("--force", action="store_true", help="replace accepted chapters and clips")
+    sg.set_defaults(run=cmd_suggest)
+
     rv = commands.add_parser("review", help="write an HTML page to review the cut list in")
     rv.add_argument("file")
     rv.add_argument("cutlist", nargs="?", help="cut list path (default: next to the video)")
@@ -196,7 +227,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.run(args)
     except (
-        MediaError, ModelError, TranscriptError, CutListError, RenderError, CardError
+        MediaError, ModelError, TranscriptError, CutListError, RenderError, CardError,
+        SuggestError,
     ) as e:  # fmt: skip
         print(f"vidcut: {e}", file=sys.stderr)
         return 2

@@ -187,3 +187,46 @@ def test_no_words_means_no_question():
     empty = Transcript("small", "en", 5.0, ())
     with pytest.raises(SuggestError, match="no words"):
         suggest.suggest(empty, lambda p: pytest.fail("the model was asked"))
+
+
+@pytest.fixture
+def cl():
+    from vidcut import cutlist
+    from vidcut.cutlist import Source
+
+    return cutlist.CutList(Source("talk.mp4", "a" * 64, TALK.duration), True, ())
+
+
+def test_apply_replaces_suggestions_and_asks_for_review_again(cl):
+    from dataclasses import replace
+
+    from vidcut.cutlist import Chapter
+
+    old = replace(cl, chapters=(Chapter("chapter-1", 0.0, "Old", False),))
+    s = suggest.parse(answer([{"line": 0, "title": "New"}]), LINES)
+    new = suggest.apply(old, s)
+    assert [c.title for c in new.chapters] == ["New"] and new.reviewed is False
+    assert new.cuts == cl.cuts and new.source == cl.source
+
+
+def test_apply_keeps_accepted_choices_unless_forced(cl):
+    from dataclasses import replace
+
+    from vidcut.cutlist import Chapter
+
+    old = replace(cl, chapters=(Chapter("chapter-1", 0.0, "Mine", True),))
+    s = suggest.parse(answer([{"line": 0, "title": "New"}]), LINES)
+    with pytest.raises(SuggestError, match="1 accepted"):
+        suggest.apply(old, s)
+    assert [c.title for c in suggest.apply(old, s, force=True).chapters] == ["New"]
+
+
+def test_apply_refuses_suggestions_past_the_end_of_the_cut_list(cl):
+    from dataclasses import replace
+
+    from vidcut.cutlist import Source
+
+    short = replace(cl, source=Source("talk.mp4", "a" * 64, 30.0))
+    s = suggest.parse(answer([{"line": 0, "title": "A"}, {"line": 30, "title": "B"}]), LINES)
+    with pytest.raises(SuggestError, match="don't fit this cut list"):
+        suggest.apply(short, s)
