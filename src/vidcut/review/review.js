@@ -64,6 +64,16 @@ function exported(list, actions, reviewed) {
   };
 }
 
+// What to tell a person after saving. A browser never reveals where a file went, and a
+// download usually lands in Downloads, where `vidcut render talk.mp4` won't look.
+function savedMessage(name, downloaded, video, reviewed) {
+  const where = downloaded ? `Downloaded ${name}, usually into your Downloads folder.` : `Saved ${name}.`;
+  const next = reviewed
+    ? `Render it with: vidcut render "${video}" "path/to/${name}"`
+    : "It isn't marked reviewed yet, so render will refuse it.";
+  return `${where} ${next}`;
+}
+
 function clock(seconds) {
   const m = Math.floor(seconds / 60);
   return `${String(m).padStart(2, "0")}:${(seconds - m * 60).toFixed(1).padStart(4, "0")}`;
@@ -174,7 +184,8 @@ function start(doc, win) {
 
   $("save").addEventListener("click", async () => {
     const text = JSON.stringify(exported(list, actions, reviewed), null, 1) + "\n";
-    let where = `downloaded as ${data.save_as}`;
+    let name = data.save_as;
+    let downloaded = true;
     if (win.showSaveFilePicker) {
       try {
         const handle = await win.showSaveFilePicker({
@@ -184,7 +195,8 @@ function start(doc, win) {
         const out = await handle.createWritable();
         await out.write(text);
         await out.close();
-        where = `saved as ${handle.name}`;
+        name = handle.name;
+        downloaded = false;
       } catch (e) {
         if (e.name === "AbortError") return;
         download(text);
@@ -193,9 +205,7 @@ function start(doc, win) {
       download(text);
     }
     saved = true;
-    $("status").textContent = reviewed
-      ? `Cut list ${where}. Render it with vidcut render.`
-      : `Cut list ${where}. It isn't marked reviewed, so render will refuse it.`;
+    $("status").textContent = savedMessage(name, downloaded, list.source.name, reviewed);
   });
 
   win.addEventListener("beforeunload", (e) => {
@@ -204,7 +214,7 @@ function start(doc, win) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { segments, summary, items, exported, clock };
+  module.exports = { segments, summary, items, exported, clock, savedMessage };
 } else {
   start(document, window);
 }

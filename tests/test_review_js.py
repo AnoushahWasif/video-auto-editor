@@ -139,3 +139,18 @@ def test_a_broken_page_script_fails_these_tests(tmp_path):
     )  # fmt: skip
     assert [tuple(s) for s in good] == cutlist.segments(cl) == [(0.0, 0.1), (0.5, 1.0)]
     assert json.loads(done.stdout)[0]["segments"] != good
+
+
+def node_eval(expr: str) -> object:
+    code = f"const p = require({json.dumps(str(SCRIPT))}); console.log(JSON.stringify({expr}));"
+    done = subprocess.run([NODE or "node", "-e", code], capture_output=True, text=True,
+                          encoding="utf-8", timeout=60, check=True)  # fmt: skip
+    return json.loads(done.stdout)
+
+
+def test_after_saving_the_page_says_how_to_render_it():
+    msg = node_eval('p.savedMessage("talk.cutlist.json", true, "my talk.mp4", true)')
+    assert msg.startswith("Downloaded talk.cutlist.json, usually into your Downloads folder.")
+    assert msg.endswith('vidcut render "my talk.mp4" "path/to/talk.cutlist.json"')
+    msg = node_eval('p.savedMessage("edit.json", false, "talk.mp4", false)')
+    assert msg == "Saved edit.json. It isn't marked reviewed yet, so render will refuse it."
