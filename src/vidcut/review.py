@@ -21,6 +21,8 @@ from vidcut.cutlist import Cut, CutList, CutListError
 from vidcut.transcribe import Transcript, Word
 
 TEMPLATE_DIR = Path(__file__).with_name("review")
+# in every page this module writes; an existing file without it is never overwritten
+MARK = b'<meta name="generator" content="vidcut review">'
 
 
 def _source_hash(text: str) -> str:
@@ -102,16 +104,30 @@ def default_output(src: Path) -> Path:
     return src.with_name(src.stem + ".review.html")
 
 
+def ours(path: Path) -> bool:
+    """Whether path is a page vidcut review wrote."""
+    try:
+        with path.open("rb") as f:
+            return MARK in f.read(1024)
+    except OSError:
+        return False
+
+
 def run(
     src: Path,
     cl_path: Path,
     out: Path | None = None,
     model: str = "small",
     root: Path = work.WORK_DIR,
+    force: bool = False,
 ) -> tuple[Path, CutList]:
     out = out or default_output(src)
     if out.resolve() in (src.resolve(), cl_path.resolve()):
         raise CutListError(f"{out}: would overwrite the video or the cut list")
+    if out.exists() and not force and not ours(out):
+        raise CutListError(
+            f"{out} already exists and isn't a review page; use --force to replace it"
+        )
     cl = cutlist.load(cl_path)
     if not cutlist.matches(cl, work.file_hash(src)):
         raise CutListError(f"{cl_path} was made for a different file than {src.name}")

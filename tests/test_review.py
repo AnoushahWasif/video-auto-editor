@@ -148,3 +148,21 @@ def test_other_cuts_hold_the_words_whose_middle_they_cover():
     cuts = (Cut("silence-1", 1.0, 2.1, "silence", "", "cut"),)
     assert review.owners(ws, cuts) == [None, "silence-1", "silence-1", None]
     assert review.owners([], cuts) == [] and review.owners(ws, ()) == [None] * 4
+
+
+def test_run_replaces_its_own_page_but_no_other_file(files):
+    src, path = files
+    out, _ = review.run(src, path)
+    first = out.read_bytes()
+    assert review.ours(out)
+    out.write_bytes(first.replace(b"hi", b"old"))
+    review.run(src, path)  # an earlier review page is replaced
+    assert out.read_bytes() == first
+
+    notes = src.with_name("notes.html")
+    notes.write_text("<p>my notes</p>")
+    with pytest.raises(CutListError, match="isn't a review page"):
+        review.run(src, path, notes)
+    assert notes.read_text() == "<p>my notes</p>"
+    review.run(src, path, notes, force=True)
+    assert review.ours(notes)
