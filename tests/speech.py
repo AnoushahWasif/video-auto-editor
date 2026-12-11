@@ -54,12 +54,38 @@ def speak_marked(
     return [(marks[f"f{i}s"], marks[f"f{i}e"]) for i in range(count)]
 
 
+def speak_words(
+    path: Path, parts: list[tuple[str, object]], voice: str = "Microsoft Zira Desktop"
+) -> list[tuple[str, float, bool]]:
+    """Speak ("say", text) and ("pause", s) parts with a bookmark before every word.
+
+    Returns (word, bookmark time, after_pause) for each word. A bookmark that follows a <break>
+    is reported at the break's start, so after_pause marks the times that can't be trusted.
+    """
+    marks = _run(path, [("words", v) if k == "say" else (k, v) for k, v in parts], voice)
+    out, n, after_pause = [], 0, True
+    for kind, value in parts:
+        if kind == "pause":
+            after_pause = True
+            continue
+        for word in str(value).split():
+            out.append((word, marks[f"w{n}"], after_pause))
+            n += 1
+            after_pause = False
+    return out
+
+
 def _run(path: Path, parts: list[tuple[str, object]], voice: str) -> dict[str, float]:
     body = []
     fillers = 0
+    words = 0
     for kind, value in parts:
         if kind == "say":
             body.append(escape(str(value)))
+        elif kind == "words":
+            for word in str(value).split():
+                body.append(f'<mark name="w{words}"/>{escape(word)}')
+                words += 1
         elif kind == "filler":
             body.append(f'<mark name="f{fillers}s"/>{escape(str(value))}<mark name="f{fillers}e"/>')
             fillers += 1
