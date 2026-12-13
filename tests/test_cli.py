@@ -400,3 +400,26 @@ def test_an_existing_srt_is_refused_before_rendering(tmp_path, capsys, reviewed,
     assert "talk.edited.srt already exists" in capsys.readouterr().err
     assert not (tmp_path / "talk.edited.mp4").exists()
     assert (tmp_path / "talk.edited.srt").read_text() == "mine"
+
+
+@pytest.mark.parametrize(("recorded", "given", "used"), [
+    ("base@1a2b3c4d", None, "base"),
+    ("base@1a2b3c4d", "small", "small"),
+    (None, None, "small"),
+])  # fmt: skip
+def test_review_uses_the_transcript_the_cut_list_came_from(
+    tmp_path, capsys, reviewed, monkeypatch, recorded, given, used
+):
+    from dataclasses import replace
+
+    from vidcut import cutlist as cl_mod
+
+    src, cl = reviewed
+    cl_mod.save(replace(cl, transcript=recorded), tmp_path / "talk.cutlist.json")
+    asked = []
+    t = Transcript("small", "en", 2.0, ())
+    monkeypatch.setattr(cli.review.work, "get_transcript",
+                        lambda src, model, root: asked.append(model) or (t, True))  # fmt: skip
+    args = ["review", str(src)] + (["--model", given] if given else [])
+    assert cli.main(args) == 0
+    assert asked == [used]

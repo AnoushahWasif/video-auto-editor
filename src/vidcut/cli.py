@@ -105,6 +105,14 @@ def cmd_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+FROM_CUT_LIST = "transcript model (default: the one the cut list was planned from)"
+
+
+def _model(given: str | None, cl: cutlist.CutList) -> str:
+    """The transcript to use: the one asked for, else the one the cut list was planned from."""
+    return given or cutlist.transcript_model(cl) or "small"
+
+
 def cmd_suggest(args: argparse.Namespace) -> int:
     src = Path(args.file)
     cl_path = Path(args.cutlist) if args.cutlist else src.with_name(src.stem + ".cutlist.json")
@@ -112,7 +120,7 @@ def cmd_suggest(args: argparse.Namespace) -> int:
     if not cutlist.matches(cl, work.file_hash(src)):
         raise CutListError(f"{cl_path} was made for a different file than {src.name}")
     suggest.check_replace(cl, args.force)  # before the slow part, not after
-    t, _ = work.get_transcript(src, args.model)
+    t, _ = work.get_transcript(src, _model(args.model, cl))
     started = time.monotonic()
     s = suggest.suggest(t, lambda p: llm.ask(p, args.llm))
     new = suggest.apply(cl, s, force=args.force)
@@ -131,7 +139,8 @@ def cmd_review(args: argparse.Namespace) -> int:
     src = Path(args.file)
     cl_path = Path(args.cutlist) if args.cutlist else src.with_name(src.stem + ".cutlist.json")
     out = Path(args.output) if args.output else None
-    page, cl = review.run(src, cl_path, out, args.model, force=args.force)
+    model = _model(args.model, cutlist.load(cl_path))
+    page, cl = review.run(src, cl_path, out, model, force=args.force)
     s = cutlist.summary(cl)
     print(
         f"wrote {page}\n"
@@ -145,7 +154,9 @@ def cmd_render(args: argparse.Namespace) -> int:
     src = Path(args.file)
     cl_path = Path(args.cutlist) if args.cutlist else src.with_name(src.stem + ".cutlist.json")
     out = Path(args.output) if args.output else None
-    words = work.get_transcript(src, args.model)[0].words if args.srt else None
+    words = None
+    if args.srt:
+        words = work.get_transcript(src, _model(args.model, cutlist.load(cl_path)))[0].words
     log = render.run(
         src, cl_path, out, force=args.force, title=args.title, subtitle=args.subtitle, words=words
     )
@@ -201,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
     sg = commands.add_parser("suggest", help="chapters and clips from a local model (Ollama)")
     sg.add_argument("file")
     sg.add_argument("cutlist", nargs="?", help="cut list path (default: next to the video)")
-    sg.add_argument("--model", default="small", choices=list(models.MODELS))
+    sg.add_argument("--model", choices=list(models.MODELS), help=FROM_CUT_LIST)
     sg.add_argument("--llm", default=llm.DEFAULT_MODEL, help="Ollama model (default: %(default)s)")
     sg.add_argument("--force", action="store_true", help="replace accepted chapters and clips")
     sg.set_defaults(run=cmd_suggest)
@@ -210,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
     rv.add_argument("file")
     rv.add_argument("cutlist", nargs="?", help="cut list path (default: next to the video)")
     rv.add_argument("-o", "--output", help="page path (default: NAME.review.html next to it)")
-    rv.add_argument("--model", default="small", choices=list(models.MODELS))
+    rv.add_argument("--model", choices=list(models.MODELS), help=FROM_CUT_LIST)
     rv.add_argument(
         "--force", action="store_true", help="replace an existing file at the page path"
     )
@@ -224,8 +235,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--title", help="put a 3 s title card in front (HyperFrames, needs Node)")
     r.add_argument("--subtitle", default="", help="smaller line under the title")
     r.add_argument("--srt", action="store_true", help="also write subtitles timed to the edit")
-    r.add_argument("--model", default="small", choices=list(models.MODELS),
-                   help="transcript to take subtitles from")  # fmt: skip
+    r.add_argument("--model", choices=list(models.MODELS), help=FROM_CUT_LIST)
     r.set_defaults(run=cmd_render)
 
     args = parser.parse_args(argv)
