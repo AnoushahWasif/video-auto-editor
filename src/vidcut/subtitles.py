@@ -21,6 +21,9 @@ LINES = 2
 MAX_CUE = 6.0  # seconds on screen
 MIN_CUE = 0.8  # seconds; shorter is hard to read, so a cue is held until the next one if it can be
 PAUSE = 1.0  # seconds of silence that start a new cue, so words don't show before they're said
+# Whisper's word starts are 170 ms late at the median (reports/timing.json, small). Shifting by
+# 150 ms left the median word 20 ms late, 8% more than 50 ms early and 19% more than 100 ms late.
+LEAD = 0.15
 SENTENCE_END = (".", "?", "!", "…")
 
 
@@ -61,18 +64,21 @@ def clean(text: str) -> str:
     return " ".join(text.replace("<", "‹").replace(">", "›").split())
 
 
-def place(words: list[Word], cl: CutList, timeline: Timeline) -> list[tuple[float, float, str]]:
-    """The words that are heard in the edit, with their times in it."""
+def place(
+    words: list[Word], cl: CutList, timeline: Timeline, lead: float = LEAD
+) -> list[tuple[float, float, str]]:
+    """The words that are heard in the edit, with their times in it, moved lead seconds earlier
+    to undo Whisper's lag. Which cut a word belongs to still uses Whisper's own times."""
     cut = {c.id for c in cl.cuts if c.action == "cut"}
     out = []
     for w, owner in zip(words, review.owners(words, cl.cuts), strict=True):
         text = clean(w.text)
         if not text or owner in cut:
             continue
-        end = timeline.edit_time(w.end)
+        end = timeline.edit_time(w.end - lead)
         if end is None:  # before the first kept stretch
             continue
-        start = timeline.edit_time(w.start)
+        start = timeline.edit_time(w.start - lead)
         if start is None:
             start = timeline.at[0]
         if end - start < 0.05:
