@@ -117,6 +117,12 @@ The inputs are untrusted: a video file can be malformed on purpose, and the tran
    - After rendering, the audio and video stream lengths must match the plan within a frame plus 50 ms, or the render is refused and nothing is written. Fewer frames than the length needs is a warning only, because a phone's variable frame rate looks the same.
    - A title card joins the chunks by stream copy, so the joined file uses the card's H.264 headers for everything after it. Every piece is encoded with one shared set of x264 settings (`encode.py`) and marked as square pixels. The card's pixels are converted to the colour matrix a player will assume for the source, and it gets the source's colour tags. A test compares the card's and a chunk's headers byte for byte for SD, HD, NTSC, BT.709-tagged and full-range sources. Before that test existed, the card said "square pixels, BT.709" while the chunks of an untagged source said neither. Sources with non-square pixels are refused.
 
+10. **Subtitles and word timing** (day 9).
+    - `render --srt` places each transcript word on the edit's timeline using the render plan's frame-snapped segments and the title card's measured length. Words are left out only when `review.owners` puts them in a cut that is cut, the same matching the review page shows.
+    - Whisper's word starts were measured against SSML bookmarks and sound onsets on 3 minutes of synthetic speech (`bench/timing.py`): `small` is 170 ms late at the median and 92% of words are over 100 ms late. Subtitles shift words 150 ms earlier, chosen from 0, 100, 150 and 200 ms on those words. Only display times move.
+    - The cut list records `model@revision` of the transcript it was planned from; later steps default to it.
+    - Not done on day 9: the Creative Commons evaluation recordings (decision 5) and the paid model (decision 3, needs her approval). Every number so far comes from the Windows voice, which is clean and evenly paced.
+
 ## Plan (about 10 days)
 
 | Day | Work |
