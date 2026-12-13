@@ -151,7 +151,7 @@ def test_chapters_and_clips_round_trip(tmp_path, full):
 def test_format_1_still_loads_with_no_chapters_or_clips(cl):
     data = raw(cl)
     data.update(format=1)
-    del data["chapters"], data["clips"]
+    del data["chapters"], data["clips"], data["transcript"]
     old = cutlist.loads(json.dumps(data))
     assert old == cl and old.chapters == () and old.clips == ()
     data["chapters"] = []  # format 1 never had them
@@ -221,3 +221,28 @@ def test_too_many_chapters_or_clips(full, monkeypatch, key, limit):
     monkeypatch.setattr(cutlist, limit, 0)
     with pytest.raises(CutListError, match=f"{key}: more than 0"):
         cutlist.loads(cutlist.dumps(full))
+
+
+def test_the_transcript_it_came_from_round_trips(cl):
+    from dataclasses import replace
+
+    with_model = replace(cl, transcript="small@1a2b3c4d")
+    assert cutlist.loads(cutlist.dumps(with_model)) == with_model
+    assert cutlist.transcript_model(with_model) == "small"
+    assert cutlist.transcript_model(cl) is None
+
+
+def test_format_2_files_from_before_the_transcript_field_still_load(cl):
+    data = raw(cl)
+    del data["transcript"]
+    assert cutlist.loads(json.dumps(data)) == cl
+
+
+@pytest.mark.parametrize(
+    "value", ["small", "small@XYZ", "../x@1a2b3c4d", "small@1a2b3c4d5", 5, "", "Small@1a2b3c4d"]
+)
+def test_a_malformed_transcript_field_is_refused(cl, value):
+    data = raw(cl)
+    data["transcript"] = value
+    with pytest.raises(CutListError, match="transcript"):
+        cutlist.loads(json.dumps(data))

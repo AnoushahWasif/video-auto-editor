@@ -73,4 +73,5 @@ def plan(src: Path, model: str = "small", root: Path = WORK_DIR) -> CutList:
     t, _ = get_transcript(src, model, root)
     samples = get_audio(src, root)
     source = Source(src.name, file_hash(src), t.duration)
-    return build(source, detect.find(samples, t.words))
+    planned_from = f"{model}@{models.get(model).revision[:8]}"
+    return build(source, detect.find(samples, t.words), planned_from)
