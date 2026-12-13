@@ -2,7 +2,7 @@
 
 Turns a long talking-head recording into an edited cut: a Whisper transcript, silences and filler words removed, chapters and short clips suggested by a model, and a review step before anything is rendered.
 
-**Status:** day 8 of about 10. The [architecture](docs/ARCHITECTURE.md) is agreed. A file can be checked, transcribed with word timings, and its silences and filler words written to a cut list. A local model can add suggested chapters and clips. You review all of it on a page in your browser, and the reviewed cut list is rendered to a new file, optionally with a title card. Accepted chapters and clips aren't used by render yet, and suggestions haven't been run against a real model yet (see [Chapters and clips](#chapters-and-clips)).
+**Status:** day 9 of about 10. The [architecture](docs/ARCHITECTURE.md) is agreed. A file can be checked, transcribed with word timings, and its silences and filler words written to a cut list. A local model can add suggested chapters and clips. You review all of it on a page in your browser, and the reviewed cut list is rendered to a new file, optionally with a title card and subtitles. All measurements so far use a synthetic voice; none are from real recordings yet. Accepted chapters and clips aren't used by render yet, and suggestions haven't been run against a real model yet (see [Chapters and clips](#chapters-and-clips)).
 
 ## Quick start
 
@@ -19,6 +19,7 @@ uv run vidcut review talk.mp4     # writes talk.review.html: open it, check the 
 uv run vidcut render talk.mp4 path/to/talk.cutlist.json   # the saved cut list
 # render writes talk.edited.mp4 and a render log next to it
 uv run vidcut render talk.mp4 --title "Why the tests failed"   # with a 3 s title card first
+uv run vidcut render talk.mp4 --srt   # also writes talk.edited.srt, timed to the edit
 ```
 
 No system ffmpeg is needed: PyAV brings its own FFmpeg libraries for reading, and the `imageio-ffmpeg` wheel brings an `ffmpeg` program for rendering. That program is a GPL build; vidcut runs it as a separate process and doesn't ship it.
@@ -63,6 +64,21 @@ The laptop was busy during these runs, so times varied by about 30% between repe
 Titles will come from transcripts and a language model, so they're treated as hostile: the template sets them as text, never as HTML. `make test-cards` renders a title made of `<style>` and `<img onerror>` markup that would turn the page red, and checks the frame shows the markup as plain text on the normal dark background.
 
 A card is slow to make: 70 to 160 s on this laptop, most of it HyperFrames starting and closing Chrome. With the 58-segment edit above, a titled render took 195 s and came out 1 ms apart in audio and video. The first version put every segment in one ffmpeg filter graph and took 709 s on the stress test; rendering in chunks of 20 segments fixed that (see [decision 9](docs/ARCHITECTURE.md#decisions)).
+
+### Subtitles
+
+`--srt` writes an SRT file timed to the edited video. Each word moves back by everything cut before it, using the same frame-snapped pieces the render plays, and forward by the title card's measured length. A word is left out only if the cut list cuts it, so a filler you kept on the review page stays in the text. Cues are at most two lines of 42 characters and 6 s, and a new cue starts after a sentence or a pause over 1 s, so words don't appear before they're said. `<` and `>` in the transcript are swapped for `‹ ›`, because players treat SRT tags as formatting.
+
+Whisper's word times run late. `bench/timing.py` has the Windows voice read 3 minutes of text with a bookmark before every word, then compares Whisper's word starts with the true ones (`reports/timing.json`):
+
+| Model | Late vs when the sound starts, median (p10 to p90) | Late by over 100 ms |
+|---|---|---|
+| small | 170 ms (110 to 310) | 92% |
+| base | 150 ms (90 to 298) | 87% |
+
+So subtitles show each word 150 ms earlier. On those words, that leaves the median 20 ms late, 8% more than 50 ms early and 19% more than 100 ms late. A shift of 200 ms would show 35% of words early. The cut points don't use this shift: detection already snaps them to quiet dips in the audio.
+
+Every cut list records the transcript it was planned from (`"transcript": "small@…"`). Review, suggest and subtitles use that one unless you pass `--model`, and the render log copies it.
 
 ## Filler words
 
