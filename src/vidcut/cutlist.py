@@ -43,6 +43,7 @@ MAX_REASON = 300
 MAX_TITLE = 120  # a chapter title can become a title card, which allows the same
 MAX_BYTES = 20 * 1024 * 1024
 ID = re.compile(r"^[a-z-]{1,20}-[0-9]{1,6}$")
+TRANSCRIPT = re.compile(r"^[a-z0-9.-]{1,30}@[0-9a-f]{8}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -92,9 +93,10 @@ class CutList:
     cuts: tuple[Cut, ...]
     chapters: tuple[Chapter, ...] = ()
     clips: tuple[Clip, ...] = ()
+    transcript: str | None = None  # "small@1a2b3c4d": the model and revision it was planned from
 
 
-def build(source: Source, ranges: list[Range]) -> CutList:
+def build(source: Source, ranges: list[Range], transcript: str | None = None) -> CutList:
     """A fresh, unreviewed cut list. Fillers marked for review start as kept."""
     counts: Counter[str] = Counter()
     cuts = []
@@ -102,7 +104,7 @@ def build(source: Source, ranges: list[Range]) -> CutList:
         counts[r.kind] += 1
         action = "keep" if r.kind == "filler-review" else "cut"
         cuts.append(Cut(f"{r.kind}-{counts[r.kind]}", r.start, r.end, r.kind, r.reason, action))
-    return CutList(source, False, tuple(cuts))
+    return CutList(source, False, tuple(cuts), transcript=transcript)
 
 
 def matches(cl: CutList, sha256: str) -> bool:
@@ -216,7 +218,17 @@ def loads(text: str) -> CutList:
     if type(version) is not int or version not in READS:  # True == 1 in Python
         raise CutListError(f"format: expected one of {sorted(READS)}")
     keys = {"format", "source", "reviewed", "cuts"}
-    data = _keys(data, keys | {"chapters", "clips"} if version >= 2 else keys, "cut list")
+    if version >= 2:
+        keys |= {"chapters", "clips"}
+        # added after format 2 was first written; older format 2 files don't have it
+        if "transcript" in data:
+            keys.add("transcript")
+    data = _keys(data, keys, "cut list")
+    transcript = data.get("transcript")
+    if transcript is not None and (
+        not isinstance(transcript, str) or not TRANSCRIPT.match(transcript)
+    ):
+        raise CutListError('transcript: expected "model@revision", like "small@1a2b3c4d"')
 
     s = _keys(data["source"], {"name", "sha256", "duration"}, "source")
     name = _text(s["name"], "source name", 255)
@@ -249,7 +261,12 @@ def loads(text: str) -> CutList:
     if version >= 2:
         chapters = _chapters(_rows(data, "chapters", MAX_CHAPTERS), duration, seen)
         clips = _clips(_rows(data, "clips", MAX_CLIPS), duration, seen)
-    return CutList(Source(name, sha, duration), reviewed, tuple(cuts), chapters, clips)
+    return CutList(Source(name, sha, duration), reviewed, tuple(cuts), chapters, clips, transcript)
+
+
+def transcript_model(cl: CutList) -> str | None:
+    """The model name the cut list was planned from, if it says."""
+    return cl.transcript.split("@")[0] if cl.transcript else None
 
 
 def load(path: Path) -> CutList:

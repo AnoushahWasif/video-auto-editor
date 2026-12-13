@@ -103,4 +103,5 @@ def test_plan_builds_a_valid_cut_list(tmp_path, fake_model):
     assert cl.source.duration == 3.5
     assert cl.reviewed is False
     assert [c.kind for c in cl.cuts] == ["silence"]
+    assert cl.transcript == "tiny@" + work.models.get("tiny").revision[:8]
     assert cutlist.loads(cutlist.dumps(cl)) == cl

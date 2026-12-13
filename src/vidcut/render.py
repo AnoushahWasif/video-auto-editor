@@ -365,6 +365,7 @@ def run(
             "sha256": file_hash(cut_list),
             "cuts": sum(1 for c in cl.cuts if c.action == "cut"),
             "kept_for_review": sum(1 for c in cl.cuts if c.action == "keep"),
+            "transcript": cl.transcript,
         },
         "segments": len(p.segments),
         "kept": round(p.duration, 3),
