@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1280, height=720" />
+    <!-- demo/render.py copies in the GSAP that vidcut fetched and checked by hash -->
+    <script src="gsap.min.js"></script>
+    <style>
+      /* declared here so HyperFrames doesn't fetch fonts while rendering */
+      @font-face {
+        font-family: "Demo";
+        src: local("Segoe UI"), local("Helvetica Neue"), local("Arial"), local("DejaVu Sans");
+      }
+      @font-face {
+        font-family: "DemoMono";
+        src: local("Cascadia Mono"), local("Consolas"), local("Menlo"), local("DejaVu Sans Mono");
+      }
+      :root {
+        --ground: #11151a;
+        --panel: #1b2027;
+        --ink: #f3f1ea;
+        --muted: #a7adb4;
+        --accent: #e0a33a;
+        --cut: #ff8a80;
+        --kept: #7fd6a2;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1280px; height: 720px; overflow: hidden; background: var(--ground); }
+      #root { width: 100%; height: 100%; font-family: "Demo"; color: var(--ink); }
+      .scene { position: absolute; inset: 0; padding: 90px 110px; }
+      .step { color: var(--accent); font-size: 26px; font-weight: 600; letter-spacing: 0.04em; }
+      .head { font-size: 44px; font-weight: 650; margin: 14px 0 40px; letter-spacing: -0.01em; }
+      .panel { background: var(--panel); border-radius: 14px; padding: 34px 40px; font-size: 34px; line-height: 1.6; }
+      .cut { color: var(--cut); text-decoration: line-through; }
+      .gap { color: var(--cut); font-size: 24px; text-decoration: line-through; }
+      .why { color: var(--muted); font-size: 22px; font-family: "DemoMono"; margin-top: 18px; line-height: 1.5; }
+      #s0 { display: flex; flex-direction: column; justify-content: center; }
+      #s0 .name { font-size: 96px; font-weight: 700; letter-spacing: -0.02em; }
+      #s0 .bar { width: 140px; height: 8px; background: var(--accent); margin-bottom: 34px; transform-origin: left; }
+      #s0 .pitch { font-size: 34px; color: var(--muted); margin-top: 20px; max-width: 980px; line-height: 1.4; }
+      .row { display: flex; align-items: center; gap: 22px; font-size: 30px; padding: 16px 0; border-bottom: 1px solid #2c3238; }
+      .box { width: 30px; height: 30px; border: 3px solid var(--muted); border-radius: 6px; position: relative; }
+      .tick { position: absolute; inset: 4px; background: var(--cut); border-radius: 2px; }
+      .time { font-family: "DemoMono"; font-size: 26px; }
+      .kind { color: var(--muted); font-size: 24px; }
+      .track { position: relative; height: 54px; margin: 18px 0; }
+      .seg { position: absolute; top: 0; height: 54px; border-radius: 6px; background: var(--kept); }
+      .gone { position: absolute; top: 0; height: 54px; border-radius: 6px; background: var(--cut); opacity: 0.55; }
+      .label { color: var(--muted); font-size: 24px; }
+      .out { display: flex; gap: 18px; margin-top: 34px; }
+      .chip { background: var(--panel); border-radius: 999px; padding: 12px 24px; font-size: 26px; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="10.5"
+         data-width="1280" data-height="720">
+
+      <div id="s0" class="scene clip" data-start="0" data-duration="2.4" data-track-index="0">
+        <div class="bar"></div>
+        <div class="name">vidcut</div>
+        <div class="pitch">Cuts silences and filler words from a talk recording, from its transcript, and shows you every cut before anything is rendered.</div>
+      </div>
+
+      <div id="s1" class="scene clip" data-start="2.4" data-duration="2.8" data-track-index="0">
+        <div class="step">1 · DETECT</div>
+        <div class="head">Every cut comes with a reason</div>
+        <div class="panel">
+          We keep <span id="um" class="w">um</span> every audit record for a year.
+          <span id="sil" class="gap">[1.1 s silence]</span> If you cannot tell who
+          <div id="why" class="why">filler-2 &nbsp;"um", cut at quiet edges<br />silence-9 &nbsp;1.6 s below -60 dBFS</div>
+        </div>
+      </div>
+
+      <div id="s2" class="scene clip" data-start="5.2" data-duration="2.6" data-track-index="0">
+        <div class="step">2 · REVIEW</div>
+        <div class="head">You decide, on a page in your browser</div>
+        <div class="row"><div class="box"><div class="tick t1"></div></div><span class="time">00:41.1–00:41.3</span><span class="kind">filler</span></div>
+        <div class="row"><div class="box"><div id="t2" class="tick"></div></div><span class="time">00:17.1–00:17.2</span><span class="kind">filler-review · check by ear</span></div>
+        <div class="row"><div class="box"><div class="tick t1"></div></div><span class="time">00:44.9–00:46.0</span><span class="kind">silence</span></div>
+      </div>
+
+      <div id="s3" class="scene clip" data-start="7.8" data-duration="2.7" data-track-index="0">
+        <div class="step">3 · RENDER</div>
+        <div class="head">Frame-snapped joins, sync checked</div>
+        <div class="track">
+          <div class="seg k1" style="left:0;width:300px"></div>
+          <div class="gone g1" style="left:300px;width:90px"></div>
+          <div class="seg k2" style="left:390px;width:360px"></div>
+          <div class="gone g2" style="left:750px;width:70px"></div>
+          <div class="seg k3" style="left:820px;width:240px"></div>
+        </div>
+        <div class="label">3:32 recording → 2:45 edit · 58 pieces · audio and video 1 ms apart</div>
+        <div class="out"><span class="chip">talk.edited.mp4</span><span class="chip">.srt subtitles</span><span class="chip">chapters</span><span class="chip">render log</span></div>
+      </div>
+    </div>
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo("#s0 .bar", { scaleX: 0 }, { scaleX: 1, duration: 0.5, ease: "power3.out" }, 0)
+        .fromTo("#s0 .name", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.5 }, 0.15)
+        .fromTo("#s0 .pitch", { opacity: 0 }, { opacity: 1, duration: 0.5 }, 0.5)
+        .to("#s0", { opacity: 0, duration: 0.3 }, 2.1)
+        // detect
+        .fromTo("#s1", { opacity: 0 }, { opacity: 1, duration: 0.3 }, 2.4)
+        .to("#um", { color: "#ff8a80", textDecoration: "line-through", duration: 0.2 }, 3.1)
+        .fromTo("#sil", { opacity: 0 }, { opacity: 1, duration: 0.3 }, 3.5)
+        .fromTo("#why", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.4 }, 3.9)
+        .to("#s1", { opacity: 0, duration: 0.3 }, 4.9)
+        // review: the filler left for review stays unticked (kept); the rest are ticked (cut)
+        .fromTo("#s2", { opacity: 0 }, { opacity: 1, duration: 0.3 }, 5.2)
+        .fromTo("#s2 .t1", { scale: 0 }, { scale: 1, duration: 0.25, stagger: 0.35 }, 5.7)
+        .fromTo("#t2", { scale: 0 }, { scale: 0, duration: 0.01 }, 5.7)
+        .to("#s2", { opacity: 0, duration: 0.3 }, 7.5)
+        // render: the cut pieces drop out and the kept ones close up
+        .fromTo("#s3", { opacity: 0 }, { opacity: 1, duration: 0.3 }, 7.8)
+        .to("#s3 .gone", { opacity: 0, duration: 0.4 }, 8.3)
+        .to("#s3 .k2", { x: -90, duration: 0.5, ease: "power2.inOut" }, 8.6)
+        .to("#s3 .k3", { x: -160, duration: 0.5, ease: "power2.inOut" }, 8.6)
+        .fromTo("#s3 .chip", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, stagger: 0.12 }, 9.2);
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>
