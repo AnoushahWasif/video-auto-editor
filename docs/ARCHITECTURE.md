@@ -123,6 +123,8 @@ The inputs are untrusted: a video file can be malformed on purpose, and the tran
     - The cut list records `model@revision` of the transcript it was planned from; later steps default to it.
     - Not done on day 9: the Creative Commons evaluation recordings (decision 5) and the paid model (decision 3, needs her approval). Every number so far comes from the Windows voice, which is clean and evenly paced.
 
+11. **Chapters in the output** (day 10). Render writes only chapters with `accepted: true`, as container chapters (MP4, MOV, M4A, MKV), placed on the edit's timeline like subtitles; the first starts at 0 so a title card belongs to it, and chapters the cuts squeeze under 1 s apart are dropped. Titles go to ffmpeg in an ffmetadata file with `=`, `;`, `#`, `\` and newlines escaped. Unescaped, ffmpeg didn't fail: it silently dropped a backslash from a title, which only reading the chapters back showed. Accepted clips are not rendered yet.
+
 ## Plan (about 10 days)
 
 | Day | Work |
