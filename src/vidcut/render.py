@@ -8,6 +8,7 @@ numbers this module computes, formatted here.
 import functools
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -20,7 +21,7 @@ import imageio_ffmpeg
 
 from vidcut import __version__, cards, cutlist, encode, isolate, subtitles
 from vidcut.audio import PROBE_TIMEOUT
-from vidcut.cutlist import CutList, CutListError, matches, segments
+from vidcut.cutlist import Chapter, CutList, CutListError, matches, segments
 from vidcut.probe import FORMATS, MediaInfo, open_media, probe
 from vidcut.transcribe import Word
 from vidcut.work import file_hash
@@ -168,7 +169,39 @@ def piece_command(src: Path, c: Plan, graph_file: Path, out: Path) -> list[str]:
     return [*args, "-map", "[outa]", "-c:a", "pcm_s16le", str(out.resolve())]
 
 
-def join_command(list_file: Path, out: Path, p: Plan) -> list[str]:
+CHAPTER_CONTAINERS = {".mp4", ".mov", ".m4a", ".mkv"}
+MIN_CHAPTER = 1.0  # seconds; chapters the cuts squeeze closer than this are dropped
+
+
+def _meta(text: str) -> str:
+    # ffmetadata gives these a meaning; a backslash makes them plain text
+    return re.sub(r"([=;#\\\n])", r"\\\1", text)
+
+
+def chapter_file(chapters: tuple[Chapter, ...], p: Plan, offset: float = 0.0) -> str | None:
+    """ffmetadata for the accepted chapters on the edit's timeline, or None if there are none.
+
+    The first chapter starts at 0, so a title card in front belongs to it.
+    """
+    t = subtitles.Timeline(p.segments, offset)
+    marks: list[tuple[float, str]] = []
+    for c in sorted((c for c in chapters if c.accepted), key=lambda c: c.start):
+        at = 0.0 if not marks else t.edit_time(c.start)
+        if at is None or (marks and at - marks[-1][0] < MIN_CHAPTER) or at > t.end - MIN_CHAPTER:
+            continue
+        marks.append((at, c.title))
+    if not marks:
+        return None
+    ends = [m[0] for m in marks[1:]] + [t.end]
+    body = "".join(
+        f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={round(s * 1000)}\nEND={round(e * 1000)}\n"
+        f"title={_meta(title)}\n"
+        for (s, title), e in zip(marks, ends, strict=True)
+    )
+    return ";FFMETADATA1\n" + body
+
+
+def join_command(list_file: Path, out: Path, p: Plan, chapters: Path | None = None) -> list[str]:
     """All chunks into the output: video copied as is, audio encoded once."""
     ext = out.suffix.lower()
     args = [
@@ -176,6 +209,9 @@ def join_command(list_file: Path, out: Path, p: Plan) -> list[str]:
         # the list is written by render() and names only its own chunk files
         "-protocol_whitelist", "file", "-f", "concat", "-safe", "1", "-i", str(list_file),
     ]  # fmt: skip
+    if chapters is not None:
+        args += ["-protocol_whitelist", "file", "-f", "ffmetadata", "-i", str(chapters)]
+        args += ["-map_chapters", "1"]
     if p.video:
         args += ["-map", "0:v", "-c:v", "copy"]
     args += ["-map", "0:a"]
@@ -256,7 +292,12 @@ def _ffmpeg(args: list[str], deadline: float, limit: float) -> None:
 
 
 def render(
-    src: Path, out: Path, p: Plan, timeout: float | None = None, intro: Path | None = None
+    src: Path,
+    out: Path,
+    p: Plan,
+    timeout: float | None = None,
+    intro: Path | None = None,
+    chapters: tuple[Chapter, ...] = (),
 ) -> dict:
     """Write the joined segments to out and return the sync check.
 
@@ -284,11 +325,18 @@ def render(
         list_file = folder / "join.txt"
         list_file.write_text("".join(f"file '{n}'\n" for n in names), encoding="utf-8")
         joined = folder / f"joined{out.suffix}"
-        _ffmpeg(join_command(list_file, joined, p), deadline, limit)
+        meta, text = None, None
+        if out.suffix.lower() in CHAPTER_CONTAINERS:
+            text = chapter_file(chapters, p, extra)
+        if text:
+            meta = folder / "chapters.txt"
+            meta.write_text(text, encoding="utf-8", newline="\n")
+        _ffmpeg(join_command(list_file, joined, p, meta), deadline, limit)
 
         checked = sync(joined, p, extra)
         if checked["problems"]:
             raise RenderError("out of sync: " + "; ".join(checked["problems"]))
+        checked["chapters"] = text.count("[CHAPTER]") if text else 0
         os.replace(joined, out)
     return checked
 
@@ -347,7 +395,8 @@ def run(
             fmt = cards.Format(v.width, v.height, p.fps, a.rate, a.channels, v.color)
             made = cards.render_card(title, intro, fmt, subtitle)
             card = {"title": title.strip(), "subtitle": subtitle.strip(), **made}
-        checked = render(src, out, p, timeout, intro)
+        checked = render(src, out, p, timeout, intro, cl.chapters)
+    chapters_written = checked.pop("chapters", 0)
     subs = None
     if srt_path is not None:
         # the card's measured length, which the sync check already used
@@ -371,6 +420,7 @@ def run(
         "kept": round(p.duration, 3),
         "output": {"name": out.name, "sha256": file_hash(out)},
         "card": card,
+        "chapters": chapters_written,
         "subtitles": subs,
         "sync": checked,
     }
