@@ -215,6 +215,19 @@ def _run(args: list[str], what: str, timeout: float, env: dict | None = None) ->
         raise CardError(f"{what} failed (exit {done.returncode}): {lines[-1][:300]}")
 
 
+def hyperframes_env(root: Path = TOOLS_DIR) -> dict[str, str]:
+    """Environment for a HyperFrames render: telemetry off, and the portable ffmpeg and ffprobe
+    handed over by path (PATH alone wasn't enough on Windows)."""
+    env = {**os.environ, "HYPERFRAMES_NO_TELEMETRY": "1"}
+    tools = ffmpeg_dir(root)
+    if tools:
+        exe = ".exe" if os.name == "nt" else ""
+        env["HYPERFRAMES_FFMPEG_PATH"] = str(tools / f"ffmpeg{exe}")
+        env["HYPERFRAMES_FFPROBE_PATH"] = str(tools / f"ffprobe{exe}")
+        env["PATH"] = f"{tools}{os.pathsep}{env.get('PATH', '')}"
+    return env
+
+
 def render_card(
     title: str,
     out: Path,
@@ -233,14 +246,7 @@ def render_card(
     if reason:
         raise CardError(reason)
     script = gsap(root)
-
-    env = {**os.environ, "HYPERFRAMES_NO_TELEMETRY": "1"}
-    tools = ffmpeg_dir(root)
-    if tools:
-        exe = ".exe" if os.name == "nt" else ""
-        env["HYPERFRAMES_FFMPEG_PATH"] = str(tools / f"ffmpeg{exe}")
-        env["HYPERFRAMES_FFPROBE_PATH"] = str(tools / f"ffprobe{exe}")
-        env["PATH"] = f"{tools}{os.pathsep}{env.get('PATH', '')}"
+    env = hyperframes_env(root)
 
     with tempfile.TemporaryDirectory(prefix="vidcut-card-", ignore_cleanup_errors=True) as tmp:
         folder = Path(tmp)
