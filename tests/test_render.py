@@ -456,3 +456,75 @@ def test_non_square_pixels_are_refused(tmp_path):
     assert info.video.sar == pytest.approx(4 / 3)
     with pytest.raises(RenderError, match="non-square pixels"):
         render.plan(cut_list(src, [(0.5, 1.0)]), info)
+
+
+def chapters(*spec):
+    from vidcut.cutlist import Chapter
+
+    return tuple(Chapter(f"chapter-{i + 1}", s, t, a) for i, (s, t, a) in enumerate(spec))
+
+
+def test_chapter_file_uses_accepted_chapters_on_the_edit_timeline():
+    p = Plan(((0.0, 10.0), (20.0, 40.0)), True, 10.0)
+    text = render.chapter_file(
+        chapters((2.0, "Intro", True), (15.0, "Not ticked", False), (25.0, "Second", True)), p
+    )
+    assert text == (
+        ";FFMETADATA1\n"
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=15000\ntitle=Intro\n"
+        "[CHAPTER]\nTIMEBASE=1/1000\nSTART=15000\nEND=30000\ntitle=Second\n"
+    )
+
+
+def test_chapters_move_after_a_title_card_but_the_first_covers_it():
+    p = Plan(((0.0, 30.0),), True, 10.0)
+    text = render.chapter_file(chapters((0.0, "A", True), (10.0, "B", True)), p, offset=3.0)
+    assert "START=0\nEND=13000\ntitle=A" in text and "START=13000\nEND=33000\ntitle=B" in text
+
+
+def test_chapters_squeezed_together_by_cuts_are_dropped():
+    p = Plan(((0.0, 10.0), (20.0, 30.0)), True, 10.0)
+    # 12 s and 19 s are both cut, so both land on 10 s in the edit
+    cs = chapters((0.0, "A", True), (12.0, "B", True), (19.0, "C", True), (29.5, "D", True))
+    text = render.chapter_file(cs, p)
+    assert re.findall(r"title=(\w)", text) == [
+        "A",
+        "B",
+    ]  # C lands on B, D is under 1 s from the end
+    assert render.chapter_file(chapters((5.0, "x", False)), p) is None
+    assert render.chapter_file((), p) is None
+
+
+@pytest.mark.parametrize(
+    ("title", "escaped"),
+    [
+        ("a=b", "a\\=b"),
+        ("x; y", "x\\; y"),
+        ("#1 tip", "\\#1 tip"),
+        ("back\\slash", "back\\\\slash"),
+        ("[CHAPTER] fake", "[CHAPTER] fake"),
+    ],
+)
+def test_chapter_titles_are_escaped_for_ffmetadata(title, escaped):
+    text = render.chapter_file(chapters((0.0, title, True)), Plan(((0.0, 5.0),), True, 10.0))
+    assert text.endswith(f"title={escaped}\n") and text.count("\n[CHAPTER]") == 1
+
+
+def test_render_writes_accepted_chapters_into_the_file(tmp_path, clip):
+    from dataclasses import replace
+
+    hostile = "Part=2; #notes \\ </script>"
+    cl = replace(
+        cut_list(clip, [(1.0, 2.0)]),
+        chapters=chapters((0.0, "Intro", True), (1.5, "Skipped", False), (2.0, hostile, True)),
+    )
+    cl_path = tmp_path / "talk.cutlist.json"
+    cutlist.save(cl, cl_path)
+    log = render.run(clip, cl_path)
+    assert log["chapters"] == 2
+    with av.open(str(tmp_path / "talk.edited.mp4")) as f:
+        got = [
+            (round(float(c["start"] * c["time_base"]), 2), c["metadata"].get("title"))
+            for c in f.chapters()
+        ]
+    assert got == [(0.0, "Intro"), (1.0, hostile)]
